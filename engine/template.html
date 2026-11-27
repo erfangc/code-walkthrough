@@ -1,0 +1,1684 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<!-- the scene has its own zoom: the page itself never zooms, so a quick second tap on a button is a tap, not a zoom
+     that slides the controls off the screen -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>__TITLE__</title>
+<style>
+/* Built by scripts/walkthrough.mjs from engine/template.html, with the trace, three.js and the theme (engine/theme.css)
+   inlined, so the page opens from disk with no network. Never edited per walkthrough: a walkthrough is its trace.json. */
+/*__THEME_TOKENS__*/
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg-primary);color:var(--text-primary);font-family:var(--font-sans);font-size:14px;-webkit-font-smoothing:antialiased}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block;cursor:grab;touch-action:none}
+/* taps on the controls are taps: no double-tap zoom (iOS ignores user-scalable but honours this), no text selection */
+button,select,input,#bar,#panel .tabs,#hud{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{overscroll-behavior:none}
+#gl.drag{cursor:grabbing}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lbl{position:absolute;left:0;top:0;white-space:nowrap;opacity:0;will-change:transform,opacity}
+/* Three kinds of label, each with its own look so its kind reads at a glance:
+   a tag names a component (a process, the database, a channel, an outside service): a pill with the type's icon,
+   quiet (icon and name, no box) when the step does not involve it, outlined in the type's colour when it does;
+   a callout says what is happening now (a request, a row written, a message): a solid card with a bar in the
+   colour of the kind of event; an annotation marks a state (a transaction, a branch not taken, a finding). */
+.tag{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 7px;border-radius:999px;border:1px solid var(--border-primary);background:var(--glass-bg);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font:600 12px/1.35 var(--font-sans);color:var(--text-primary);letter-spacing:.01em}
+.tag svg{width:13px;height:13px;flex:none;color:var(--tc);stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tag .sub{font-weight:400;color:var(--text-tertiary);display:inline-block;max-width:210px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+.tag .sub::before{content:'·';margin:0 6px 0 1px;color:var(--text-tertiary)}
+.tag.active{border-color:var(--tc);box-shadow:0 0 0 3px color-mix(in srgb,var(--tc) 14%,transparent)}
+.tag.quiet{background:transparent;border-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;font-weight:500;color:var(--text-secondary);padding:2px 4px;
+  text-shadow:0 0 2px var(--bg-primary),0 0 6px var(--bg-primary),0 0 10px var(--bg-primary)}
+.tag.quiet svg{opacity:.85}
+.t-proc{--tc:var(--text-secondary)} .t-db{--tc:var(--blue)} .t-chan{--tc:var(--red)} .t-ext{--tc:var(--purple)}
+.tag.t-proc.active{--tc:var(--accent)}
+.callout{display:block;min-width:120px;padding:6px 11px 7px 10px;border-radius:8px;border:1px solid var(--border-primary);border-left:3px solid var(--tc);background:var(--bg-elevated);
+  box-shadow:0 4px 14px rgba(0,0,0,.12);font:600 12.5px/1.35 var(--font-sans);color:var(--text-primary)}
+.callout .kind{display:block;font:700 9.5px/1 var(--font-sans);letter-spacing:.12em;text-transform:uppercase;color:var(--tc);margin-bottom:4px}
+.callout small{display:block;font:400 11px/1.35 var(--font-sans);color:var(--text-tertiary);margin-top:3px}
+.callout code{font:500 12px/1.35 var(--font-mono)}
+.c-http{--tc:var(--blue)} .c-sse,.c-websocket{--tc:var(--green)} .c-invoke,.c-spawn{--tc:var(--purple)} .c-stdio{--tc:var(--text-tertiary)}
+.c-select{--tc:var(--blue)} .c-insert{--tc:var(--green)} .c-update{--tc:var(--accent)} .c-delete{--tc:var(--red)}
+.c-publish,.c-consume{--tc:var(--red)} .c-external{--tc:var(--purple)} .c-finding{--tc:var(--red)} .c-user{--tc:var(--accent)}
+.callout.c-user{font-weight:500;font-size:13.5px}
+/* sentences wrap at a reading width instead of running off as one line */
+.callout.c-user,.callout.c-finding{white-space:normal;width:max-content;max-width:300px}
+.tag.tx{--tc:var(--green);border-style:dashed;border-color:var(--tc);color:var(--text-primary)}
+.tag.tx.rollback{--tc:var(--red)}
+.tag.ghost{--tc:var(--text-tertiary);border-style:dashed;font-weight:500;color:var(--text-secondary);font-size:11.5px}
+.tag.ghost .sub{font-family:var(--font-mono);font-size:11px}
+
+/* the line along the top: what this step does, and the stack it happens on */
+#hud{position:fixed;left:16px;top:16px;right:388px;max-width:900px;padding:14px 18px;border:1px solid var(--border-primary);border-radius:10px;background:var(--glass-bg);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+#hud .q{font:600 11px/1 var(--font-sans);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+#hud .title{font:700 22px/1.2 var(--font-display);margin:6px 0 10px}
+#hud .now{font:400 15px/1.45 var(--font-sans);color:var(--text-secondary);min-height:22px}
+#hud .now b{color:var(--text-primary);font-weight:600}
+#hud .trail{margin-top:8px;font:400 12px/1.4 var(--font-mono);color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
+#hud .trail span{direction:ltr;unicode-bidi:embed}
+#hud .trail b{color:var(--text-primary);font-weight:600}
+#hudread{position:absolute;left:18px;right:18px;bottom:0;height:2px;background:var(--accent);transform-origin:0 50%;transform:scaleX(0);opacity:.7}
+
+/* the panel on the right: this step, the review, every step */
+#panel{position:fixed;top:16px;right:16px;bottom:84px;width:356px;display:flex;flex-direction:column;border:1px solid var(--border-primary);border-radius:10px;background:var(--glass-bg);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow:hidden}
+#panel .tabs{display:flex;border-bottom:1px solid var(--border-primary)}
+#panel .tabs button{flex:1;border:0;border-radius:0;padding:11px 4px;background:transparent;white-space:nowrap}
+#panel .tabs button[aria-selected="true"]{box-shadow:inset 0 -2px 0 var(--accent);color:var(--text-primary)}
+#panel .body{flex:1;overflow:auto;padding:14px 16px}
+#panel h3{font:600 11px/1 var(--font-sans);letter-spacing:.14em;text-transform:uppercase;color:var(--text-tertiary);margin:16px 0 8px}
+#panel h3:first-child{margin-top:2px}
+#panel .sig{font:400 12.5px/1.5 var(--font-mono);color:var(--text-primary);word-break:break-word}
+#panel .ref{font:400 12px/1.5 var(--font-mono);color:var(--blue);word-break:break-all;text-decoration:none}
+#panel .ref:hover{text-decoration:underline}
+#panel p{margin:6px 0;line-height:1.5;color:var(--text-secondary)}
+#panel dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}
+#panel dt{color:var(--text-tertiary)} #panel dd{margin:0;font-variant-numeric:tabular-nums;color:var(--text-primary)}
+#panel ol{list-style:none;margin:0;padding:0}
+#panel li{padding:8px 8px;border-radius:6px;cursor:pointer;line-height:1.4;color:var(--text-secondary)}
+#panel li:hover{background:var(--bg-hover)}
+#panel li.cur{background:var(--accent-muted);color:var(--text-primary)}
+#panel li .n{font:500 11px var(--font-mono);color:var(--text-tertiary);margin-right:6px}
+#panel li .kind{font:600 10.5px/1 var(--font-sans);letter-spacing:.1em;text-transform:uppercase;color:var(--red);display:block;margin-bottom:3px}
+#panel li .kind.m{color:var(--accent)}
+.op{font:600 10.5px/1 var(--font-sans);letter-spacing:.08em;text-transform:uppercase;padding:3px 6px;border-radius:4px;border:1px solid var(--border-primary);color:var(--text-tertiary);margin-right:6px}
+
+/* the controls along the bottom */
+#bar{position:fixed;left:16px;right:16px;bottom:16px;display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--border-primary);border-radius:10px;background:var(--glass-bg);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+button,select{font:600 13px/1 var(--font-sans);color:var(--text-primary);background:transparent;border:1px solid var(--border-primary);border-radius:6px;padding:9px 12px;cursor:pointer}
+button:hover,select:hover{background:var(--bg-hover)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-muted)}
+button.primary{background:var(--accent);color:var(--text-on-accent);border-color:var(--accent);min-width:76px}
+select{background:var(--bg-primary)}
+#scrub{flex:1;min-width:120px;accent-color:var(--accent)}
+#hint{font:500 13px var(--font-sans);color:var(--text-secondary);white-space:nowrap;padding:0 6px}
+#hint.on{color:var(--accent)}
+#hint .sep{color:var(--text-tertiary);margin:0 4px}
+kbd{font:600 11.5px/1 var(--font-mono);color:var(--text-primary);padding:3px 6px;border:1px solid var(--border-primary);border-bottom-width:2px;border-radius:4px;background:var(--bg-primary)}
+#pos{font:400 12px var(--font-mono);color:var(--text-tertiary);min-width:76px;text-align:right;font-variant-numeric:tabular-nums}
+#nogl{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font:400 16px var(--font-sans);color:var(--text-secondary)}
+body.clean #hud,body.clean #panel,body.clean #bar{display:none}
+#code{position:fixed;top:16px;right:16px;bottom:84px;width:min(720px,calc(100vw - 32px));display:flex;flex-direction:column;border:1px solid var(--border-primary);border-radius:10px;background:var(--bg-elevated);box-shadow:0 12px 40px rgba(0,0,0,.25);z-index:4;overflow:hidden}
+#code[hidden]{display:none}
+#code .head{display:flex;align-items:flex-start;gap:12px;padding:14px 16px 10px;border-bottom:1px solid var(--border-primary)}
+#code .where{flex:1;min-width:0}
+#code .path{font:500 12px/1.4 var(--font-mono);color:var(--blue);word-break:break-all}
+#code .sig{font:600 13px/1.45 var(--font-mono);color:var(--text-primary);margin-top:4px;word-break:break-word}
+#code .tools{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border-primary)}
+#code .tools .hint{margin-left:auto;font:500 12px var(--font-sans);color:var(--text-tertiary)}
+#code .body{flex:1;overflow:auto;padding:8px 0;font:400 12.5px/1.6 var(--font-mono);color:var(--text-secondary)}
+#code .body .ln{display:grid;grid-template-columns:56px minmax(0,1fr);white-space:pre;tab-size:4}
+#code .body .ln span:first-child{color:var(--text-tertiary);text-align:right;padding-right:14px;user-select:none}
+#code .body .ln.cited{background:var(--accent-muted);color:var(--text-primary)}
+#code .body .ln.cited span:first-child{color:var(--accent);font-weight:600}
+#code .body .more{padding:6px 16px 6px 70px;color:var(--text-tertiary);font-family:var(--font-sans)}
+#code .body .note{padding:16px;font:400 14px/1.5 var(--font-sans);color:var(--text-secondary)}
+#note{position:fixed;left:16px;bottom:84px;width:min(460px,calc(100vw - 32px));padding:14px 16px;border:1px solid var(--border-primary);border-radius:10px;background:var(--bg-elevated);box-shadow:0 12px 40px rgba(0,0,0,.25);z-index:6}
+#note[hidden]{display:none}
+#note .on{font:500 12.5px/1.45 var(--font-sans);color:var(--text-secondary);margin-bottom:8px}
+#note .on b{color:var(--text-primary);font-weight:600}
+#note textarea{width:100%;resize:vertical;min-height:84px;padding:9px 10px;border:1px solid var(--border-primary);border-radius:6px;background:var(--bg-primary);color:var(--text-primary);font:400 14px/1.45 var(--font-sans)}
+#note textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+#note .row{display:flex;align-items:center;gap:8px;margin-top:10px}
+#note .row .hint{margin-right:auto;font:500 12px var(--font-sans);color:var(--text-tertiary)}
+#panel li .del{float:right;border:0;padding:2px 6px;color:var(--text-tertiary);background:transparent}
+#panel li .del:hover{color:var(--red)}
+#panel li .where{display:block;font-size:12px;color:var(--text-tertiary);margin-bottom:3px}
+#panel .copied{color:var(--green)}
+#panel textarea.message{width:100%;min-height:140px;margin-top:8px;font:400 12px/1.45 var(--font-mono);color:var(--text-primary);background:var(--bg-primary);border:1px solid var(--border-primary);border-radius:6px;padding:8px}
+.tag.note{--tc:var(--accent);border-color:var(--tc);background:var(--bg-elevated);max-width:280px;white-space:normal;width:max-content;align-items:flex-start;border-radius:10px}
+.tag.note svg{margin-top:2px}
+#help{position:fixed;right:16px;bottom:84px;width:420px;max-height:calc(100vh - 120px);overflow:auto;padding:16px 18px;border:1px solid var(--border-primary);border-radius:10px;background:var(--bg-elevated);box-shadow:0 12px 40px rgba(0,0,0,.25);z-index:5}
+#help h3{font:600 11px/1 var(--font-sans);letter-spacing:.14em;text-transform:uppercase;color:var(--text-tertiary);margin:4px 0 10px}
+#help h3 + dl{margin-bottom:16px}
+#help dl{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;margin:0}
+#help dt{color:var(--text-primary);font-weight:600} #help dd{margin:0;color:var(--text-secondary);line-height:1.45}
+#help p{margin:4px 0 0;color:var(--text-tertiary);line-height:1.45}
+body.nopanel #panel{display:none} body.nopanel #hud{right:16px}
+#bar .secondary{display:contents}
+#holdplay,#morebtn,#autoplaybtn{display:none}
+#holdplay{min-width:84px;touch-action:none;user-select:none;-webkit-user-select:none}
+#holdplay.on{background:var(--accent-muted);color:var(--text-primary)}
+/* a touch screen: press and hold to play, as Space does on a keyboard; Autoplay is a button */
+@media (hover: none) and (pointer: coarse){
+  #hint,#scrollmode{display:none}
+  #holdplay,#autoplaybtn{display:inline-block}
+}
+/* a phone: the top line is compact, the panel is a sheet over the bottom of the scene, and the bar keeps play, step and
+   the scrub bar with everything else behind ⋯ */
+@media (max-width: 760px), (max-height: 500px){
+  #hud{left:8px;right:8px;top:max(8px,env(safe-area-inset-top));padding:10px 48px 10px 12px;border-radius:8px}
+  body.nopanel #hud{right:8px}
+  #hud .q{display:none}
+  #hud .title{font-size:16px;margin:0 0 4px}
+  #hud .now{font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  #hud.cut .now::after{content:''} #hud .more{display:none;font:600 11px var(--font-sans);color:var(--accent);margin-top:4px}
+  #hud.cut .more{display:block}
+  /* tapped open: the whole description, scrolling inside the top line when it is long */
+  #hud.open .now{display:block;-webkit-line-clamp:unset;max-height:34vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
+  #note textarea{font-size:16px}
+  #hud .trail{display:none}
+  #bar{left:8px;right:8px;bottom:max(8px,env(safe-area-inset-bottom));flex-wrap:wrap;gap:6px;padding:8px;border-radius:8px}
+  #bar #speed,#bar #pos{display:none}
+  #bar #scrub{order:10;flex:1 1 100%}
+  #morebtn{display:inline-block;margin-left:auto}
+  #bar .secondary{display:none}
+  body.showmore #bar .secondary{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 100%;order:11}
+  #panel{top:auto;left:8px;right:8px;width:auto;bottom:calc(var(--bar-h,64px) + 16px);height:min(46vh,420px);border-radius:8px}
+  #code,#help{top:8px;left:8px;right:8px;width:auto;bottom:calc(var(--bar-h,64px) + 16px);max-height:none}
+  #note{left:8px;right:8px;width:auto;bottom:calc(var(--bar-h,64px) + 16px)}
+  #code .tools .hint,#note .row .hint{display:none}
+  .tag{font-size:11px;padding:2px 8px 2px 6px} .callout{font-size:11.5px;min-width:0;padding:5px 9px 6px 8px}
+  .callout.c-user,.callout.c-finding{max-width:220px} .tag .sub{max-width:140px}
+  button,select{padding:9px 11px}
+}
+/* a phone on its side: little height, so the bar is one row with the scrub bar beside the buttons, and the description
+   one line until tapped */
+@media (max-height: 500px) and (min-width: 600px){
+  #bar{flex-wrap:nowrap}
+  #bar #scrub{order:0;flex:1 1 auto}
+  body.showmore #bar{flex-wrap:wrap}
+  #hud .now{-webkit-line-clamp:1}
+  #panel{height:calc(100vh - var(--bar-h,64px) - 40px)}
+}
+</style>
+
+<canvas id="gl"></canvas>
+<div id="labels"></div>
+<div id="nogl">This page needs WebGL, which this browser has turned off.</div>
+<script>
+// an error while the page sets up is shown on the page, so a half-drawn page says why
+window.addEventListener('error', e => { if (window.__walk && window.__walk.ready) return; const el = document.getElementById('nogl'); el.textContent = 'The walkthrough could not start: ' + (e.message || e.error); el.style.display = 'flex'; });
+</script>
+<div id="hud"><div class="q" id="hudq"></div><div class="title" id="hudtitle"></div><div class="now" id="hudnow"></div><div class="more" id="hudmore">Tap for the whole description</div><div class="trail" id="hudtrail"></div><div id="hudread"></div></div>
+<div id="panel">
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="step" aria-selected="true">This step</button>
+    <button type="button" role="tab" data-tab="comments" aria-selected="false" id="commentstab">Comments</button>
+  </div>
+  <div class="body" id="panelbody"></div>
+</div>
+<div id="bar">
+  <span id="hint"><kbd>Space</kbd> hold to play <span class="sep">·</span> <kbd>Enter</kbd> autoplay</span>
+  <button id="holdplay" type="button" class="primary" aria-label="Hold to play">▶ Hold</button>
+  <button id="back" type="button" title="Previous step (←)">◀</button>
+  <button id="fwd" type="button" title="Next step (→)">▶</button>
+  <select id="speed" title="Speed ([ and ])" aria-label="Speed">
+    <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+  </select>
+  <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Position in the walkthrough">
+  <span id="pos">0 / 0</span>
+  <button id="morebtn" type="button" aria-expanded="false" aria-label="More controls">⋯</button>
+  <span class="secondary">
+  <button id="autoplaybtn" type="button" aria-pressed="false">Autoplay</button>
+  <button id="commentbtn" type="button" title="Comment on this step, or on what you clicked (M)">Comment</button>
+  <button id="trail" type="button" aria-pressed="false" title="Show earlier arrows and their labels, faded (H)">Earlier steps</button>
+  <button id="follow" type="button" aria-pressed="true" title="Keep the current step in view (F)">Follow</button>
+  <button id="overview" type="button" title="See the whole scene (O)">Overview</button>
+  <button id="theme" type="button" title="Light or dark (T)">Theme</button>
+  <button id="panelbtn" type="button" title="Show or hide the panel (P)">Panel</button>
+  <button id="scrollmode" type="button" title="What two-finger scrolling and the mouse wheel do">Scroll: auto</button>
+  <button id="helpbtn" type="button" title="How to move around (?)" aria-expanded="false">?</button>
+  </span>
+</div>
+<div id="code" hidden role="dialog" aria-label="The code">
+  <div class="head">
+    <div class="where"><div class="path" id="codepath"></div><div class="sig" id="codesig"></div></div>
+    <button type="button" id="codeclose" title="Close (Escape)" aria-label="Close the code">✕</button>
+  </div>
+  <div class="tools">
+    <button type="button" id="codewhole" aria-pressed="false">Whole file</button>
+    <button type="button" id="codeapp" hidden>Open in editor</button>
+    <span class="hint"><kbd>C</kbd> this step’s code · <kbd>Esc</kbd> close</span>
+  </div>
+  <div class="body" id="codebody"></div>
+</div>
+<div id="note" hidden role="dialog" aria-label="A comment">
+  <div class="on" id="noteon"></div>
+  <textarea id="notetext" rows="4" placeholder="What should change, or what is unclear here?"></textarea>
+  <div class="row"><span class="hint"><kbd>⌘</kbd><kbd>Enter</kbd> save · <kbd>Esc</kbd> cancel</span><button type="button" id="notecancel">Cancel</button><button type="button" class="primary" id="notesave">Save comment</button></div>
+</div>
+<div id="help" hidden>
+  <h3>Moving around</h3>
+  <dl>
+    <dt>Turn</dt><dd>Drag, or Q and E</dd>
+    <dt>Pan</dt><dd>Two-finger scroll on a trackpad · right-drag, middle-drag or Shift-drag with a mouse · W A S D</dd>
+    <dt>Zoom</dt><dd>Pinch on a trackpad · the mouse wheel · + and −. Zooms toward the pointer</dd>
+    <dt>Tilt</dt><dd>Drag up and down, or R and V</dd>
+    <dt>Back on track</dt><dd>Playing again puts the camera back on the current step, at its usual angle</dd>
+    <dt>Comment</dt><dd>Click a method, a table, a process or a channel to select it, then M (or Comment). The comment names the step and what you selected; the Comments tab lists them, and Copy comments (or Send, inside a host app) hands them on</dd>
+    <dt>Read the code</dt><dd>Click a file reference, or press C for this step’s method. The code opens beside the scene; Escape closes it</dd>
+    <dt>Look at a spot</dt><dd>Double-click it. Double-clicking a method jumps to its call</dd>
+    <dt>Overview</dt><dd>O shows everything; F follows the current step again without playing</dd>
+  </dl>
+  <h3>On a touch screen</h3>
+  <dl>
+    <dt>Turn</dt><dd>Drag one finger</dd>
+    <dt>Pan, zoom</dt><dd>Drag two fingers; pinch to zoom</dd>
+    <dt>Select</dt><dd>Tap a method, a table or a process, then Comment under ⋯</dd>
+    <dt>Play</dt><dd>Press and hold ▶ Hold; Autoplay under ⋯ plays on</dd>
+  </dl>
+  <h3>Playing</h3>
+  <dl>
+    <dt>Play</dt><dd>Hold Space. Let go and it stops where it is, so you can look around</dd>
+    <dt>Autoplay</dt><dd>Enter: plays on until you press it again</dd>
+    <dt>Earlier steps</dt><dd>H shows the arrows of earlier steps and their labels, faded. Off, only the step playing has an arrow</dd>
+    <dt>Step</dt><dd>← and →</dd>
+    <dt>Speed</dt><dd>[ and ]</dd>
+  </dl>
+  <p>Hold Shift with a key to move faster. If scrolling zooms when you meant to pan (or the other way round), set Scroll in the bar.</p>
+</div>
+
+<script>/*__THREE__*/</script>
+<script>/*__TRACE_MODEL__*/</script>
+<script>
+const TRACE = /*__TRACE__*/null;
+const SOURCE = /*__SOURCE__*/null; // {commit, root, page}: root is the repository root relative to this page; page is this page's path in the repository
+</script>
+<script>
+(() => {
+/* ======================================================================================================
+   Tuning. Every walkthrough uses these numbers; none sets its own. Change them here, then run
+   walkthrough.mjs stills on the gallery and the reference trace and compare the label report.
+   ====================================================================================================== */
+const LAYOUT = {procGap: 440, slab: {w: 200, h: 38, gap: 4}, chimneyPad: 70, plinth: 26, floorY: -460, tableGap: 60,
+  channelLift: 230, channelR: 52, externalY: 320, externalZ: -620, userGap: 300};
+// A step lasts its motion plus the time to read what it puts on screen. The motion is quick: a push or a pop is
+// understood at a glance. The reading time comes from the words the step shows that are worth reading (its note, a
+// finding, a branch's condition), so a step that explains something waits for it and a bare push does not.
+const TIMING = {
+  motion: {call: .6, return: .4, send: 1.2, publish: .9, consume: .9, tx: .5, sql: .9, external: 1.4, branch: .8, finding: .6},
+  wordsPerSecond: 3.4,  // a careful reading pace for technical prose
+  readBase: .9,         // to find the line and start reading
+  glance: .25,          // a step with nothing to read
+  maxRead: 14,          // the longest any one step waits
+};
+const LABELS = {
+  passMs: 110,          // how often placement re-runs while the camera moves
+  fadeMs: 200,          // fade in and out; a label mid-fade is not decided again until it ends
+  gap: 10,              // pixels between a label and its anchor
+  rings: [1, 4],        // how far out a label may slide, in gaps: the close ring first, then the far one
+  pad: 4,               // pixels kept clear around every placed label
+  enterPad: 14,         // a hidden label needs this much clear room to appear; a showing one only needs pad to stay
+  cell: 64,             // the collision grid's cell, in pixels
+  stick: .25,           // score bonus for a label already showing, so two labels do not trade places each pass
+  minScore: .12,        // a label scoring under this is never shown
+  recency: 5,           // steps over which "just touched" fades out
+  paintedMinPx: 9,      // painted text on a frame or a table is hidden when it would be smaller than this
+};
+
+/* ---------- remembered settings ----------
+   A host may serve the page sandboxed (Content-Security-Policy: sandbox allow-scripts), which gives it no origin of
+   its own, and there localStorage throws. Settings are then remembered only while the page is open. */
+const remembered = new Map();
+const store = {
+  get(key){ try { return localStorage.getItem(key); } catch { return remembered.has(key) ? remembered.get(key) : null; } },
+  set(key, value){ try { localStorage.setItem(key, value); } catch { remembered.set(key, String(value)); } },
+};
+
+/* ---------- theme ---------- */
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = {};
+let LIGHT = false;
+function readTokens(){
+  Object.assign(C, {ink: css('--bg-primary'), panel: css('--bg-secondary'), floor: css('--bg-tertiary'), raised: css('--bg-elevated'), hover: css('--bg-hover'),
+    paper: css('--text-primary'), pdim: css('--text-secondary'), dim: css('--text-tertiary'), old: css('--muted'),
+    amber: css('--accent'), teal: css('--green'), red: css('--red'), blue: css('--blue'), purple: css('--purple'), orange: css('--orange'),
+    rule: css('--border-primary')});
+  const n = parseInt(C.ink.slice(1), 16); LIGHT = ((n >> 16 & 255) + (n >> 8 & 255) + (n & 255)) / 3 > 128;
+}
+const FONT = {sans: "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif", mono: "'SFMono-Regular', Consolas, Menlo, monospace"};
+const LAYER_COLOR = () => ({ui: C.blue, controller: C.blue, service: C.amber, repository: C.teal, tool: C.purple, client: C.orange, worker: C.amber, engine: C.orange, framework: C.old});
+const SQL_COLOR = () => ({select: C.blue, insert: C.teal, update: C.amber, delete: C.red});
+const SEND_COLOR = () => ({http: C.blue, sse: C.teal, invoke: C.purple, spawn: C.purple, stdio: C.old, websocket: C.teal});
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+function lerpColor(a, b, k){ const A = parseInt(a.slice(1), 16), B = parseInt(b.slice(1), 16); const ch = s => Math.round(lerp(A >> s & 255, B >> s & 255, k)); return '#' + ((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0'); }
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+/* ---------- the model ---------- */
+const M = compileTrace(TRACE);
+const AUDIT = auditTrace(M);
+const N = M.steps.length;
+if (M.errors.length) console.error('trace errors', M.errors);
+const procList = [...M.procs.values()];
+const procIndex = new Map(procList.map((p, i) => [p.id, i]));
+
+/* ---------- renderer and camera ---------- */
+const canvas = document.getElementById('gl');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true});
+} catch (e) { document.getElementById('nogl').style.display = 'flex'; throw e; }
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.setClearColor(0x000000, 0);
+const col = hex => new THREE.Color(hex).convertSRGBToLinear();
+const camera = new THREE.PerspectiveCamera(38, 1, 10, 40000);
+// the camera orbits a target: azimuth and elevation in degrees, distance in world units
+const view = {target: new THREE.Vector3(), az: -28, el: 24, dist: 2200};
+const viewGoal = {target: new THREE.Vector3(), dist: null, az: null, el: null};
+const HOME = {az: view.az, el: view.el};  // the angle playing returns to
+function applyCamera(){
+  const az = view.az * Math.PI / 180, el = view.el * Math.PI / 180;
+  camera.position.set(view.target.x + view.dist * Math.cos(el) * Math.sin(az), view.target.y + view.dist * Math.sin(el), view.target.z + view.dist * Math.cos(el) * Math.cos(az));
+  camera.lookAt(view.target); camera.updateMatrixWorld();
+}
+// the camera's centre is the middle of the free space: left of the panel, between the top line and the controls
+function screenFrame(){
+  const r = id => { const el = document.getElementById(id); return el && el.getClientRects().length ? el.getBoundingClientRect() : null; };
+  const panel = r('panel'), hudR = r('hud'), bar = r('bar');
+  const bottom = bar ? window.innerHeight - bar.top : 0;
+  // a panel across most of the width is a sheet over the bottom (a phone); otherwise a column at the right
+  const sheet = panel && panel.width > window.innerWidth * .6;
+  return {right: panel && !sheet ? window.innerWidth - panel.left : 0, top: hudR ? hudR.bottom : 0, bottom: sheet ? window.innerHeight - panel.top : bottom};
+}
+function resize(){
+  const w = window.innerWidth, h = window.innerHeight;
+  const bar = document.getElementById('bar'); if (bar) document.documentElement.style.setProperty('--bar-h', bar.offsetHeight + 'px');
+  const f = screenFrame();
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  // the camera's centre is the middle of the free area: shifted left of a right-hand panel, and down or up between
+  // the top line and whatever covers the bottom
+  const d = (f.top - f.bottom) / 2, extra = Math.abs(2 * d);
+  camera.setViewOffset(w + f.right, h + extra, f.right, d < 0 ? extra : 0, w, h);
+  camera.updateProjectionMatrix(); dirty = true;
+}
+
+/* ---------- painted text: a canvas texture on a face ---------- */
+function textTexture(w, h, draw){
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); draw(g, w, h);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+}
+function fitText(g, s, max, size, weight, family){
+  let px = size; g.font = `${weight} ${px}px ${family}`;
+  while (g.measureText(s).width > max && px > 10){ px -= 2; g.font = `${weight} ${px}px ${family}`; }
+  return px;
+}
+
+/* ---------- the world: built from the model, once per theme ---------- */
+let W = null;            // the world: meshes and the handles every step needs
+let dirty = true;
+function disposeWorld(){
+  if (!W) return;
+  W.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => { if (!m) return; if (m.map) m.map.dispose(); m.dispose(); }); });
+}
+function stdMat(hex, {opacity = 1, emissive = 0, rough = .6} = {}){
+  return new THREE.MeshStandardMaterial({color: col(hex), roughness: rough, metalness: .02, transparent: opacity < 1, opacity, emissive: col(hex), emissiveIntensity: emissive});
+}
+const edgeLines = (geo, hex, opacity = .6) => new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({color: col(hex), transparent: true, opacity}));
+
+function frameY(depth){ const s = LAYOUT.slab; return LAYOUT.plinth + 18 + depth * (s.h + s.gap) + s.h / 2; }
+function procX(id){ return (procIndex.get(id) - (procList.length - 1) / 2) * LAYOUT.procGap; }
+
+function buildWorld(){
+  disposeWorld();
+  selection = null; selectionBox = null;   // a new world has new meshes
+  readTokens();
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, LIGHT ? 0xb8b8b8 : 0x404040, LIGHT ? .85 : .7));
+  const sun = new THREE.DirectionalLight(0xffffff, LIGHT ? .65 : .7); sun.position.set(-900, 1600, 1100); scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xffffff, .25); fill.position.set(1200, 400, -900); scene.add(fill);
+  const w = {scene, procs: {}, frames: [], ghosts: {}, arrows: {}, tables: {}, txs: {}, channels: {}, externals: {}, findings: {}, user: null};
+  const S = LAYOUT.slab, layer = LAYER_COLOR();
+
+  // processes: a plinth and a glass chimney as tall as the deepest stack the process reaches
+  procList.forEach(p => {
+    const x = procX(p.id), depth = Math.max(M.maxDepth[p.id] || 0, 3);
+    const h = depth * (S.h + S.gap) + LAYOUT.chimneyPad, cw = S.w + 34;
+    const g = new THREE.Group(); g.position.set(x, 0, 0);
+    const plinthGeo = new THREE.BoxGeometry(cw + 40, LAYOUT.plinth, cw + 40);
+    const plinth = new THREE.Mesh(plinthGeo, stdMat(C.raised, {rough: .9})); plinth.position.y = LAYOUT.plinth / 2; plinth.add(edgeLines(plinthGeo, C.rule)); g.add(plinth);
+    const glassGeo = new THREE.BoxGeometry(cw, h, cw);
+    const glass = new THREE.Mesh(glassGeo, new THREE.MeshPhysicalMaterial({color: col(C.paper), transparent: true, opacity: LIGHT ? .07 : .06, roughness: .1, side: THREE.DoubleSide, depthWrite: false}));
+    glass.position.y = LAYOUT.plinth + h / 2; glass.renderOrder = 5; g.add(glass);
+    const rim = edgeLines(glassGeo, C.rule, .7); rim.position.copy(glass.position); g.add(rim);
+    scene.add(g);
+    w.procs[p.id] = {group: g, x, height: h, top: LAYOUT.plinth + h, rim, glass};
+  });
+
+  // frames: one slab per call, its class and method painted on its four sides
+  M.frames.forEach(f => {
+    const hex = layer[f.layer] || C.amber, body = lerpColor(LIGHT ? '#ffffff' : C.raised, hex, LIGHT ? .38 : .3);
+    const scale = f.visibility === 'private' ? .86 : 1;
+    const tex = textTexture(1024, 196, (g, cw, ch) => {
+      g.fillStyle = body; g.fillRect(0, 0, cw, ch);
+      g.fillStyle = hex; g.fillRect(0, 0, 18, ch);
+      g.fillStyle = C.paper; g.textBaseline = 'middle';
+      fitText(g, f.cls, cw - 70, 50, 500, FONT.sans); g.globalAlpha = .72; g.fillText(f.cls, 44, ch * .32);
+      g.globalAlpha = 1; fitText(g, f.method + (f.repeat > 1 ? `  ×${f.repeat}` : ''), cw - 70, 68, 700, FONT.mono); g.fillText(f.method + (f.repeat > 1 ? `  ×${f.repeat}` : ''), 44, ch * .7);
+    });
+    const side = new THREE.MeshStandardMaterial({map: tex, roughness: .7, transparent: true});
+    const cap = stdMat(body, {rough: .8}); cap.transparent = true;
+    const geo = new THREE.BoxGeometry(S.w * scale, S.h * (f.visibility === 'private' ? .82 : 1), S.w * scale);
+    const mesh = new THREE.Mesh(geo, [side, side, cap, cap, side, side]);
+    const outline = edgeLines(geo, hex, .9); mesh.add(outline);
+    mesh.position.set(procX(f.proc), frameY(f.depth), 0); mesh.visible = false; mesh.userData.frame = f.id;
+    scene.add(mesh);
+    w.frames.push({mesh, side, cap, outline, home: frameY(f.depth), x: procX(f.proc), hex});
+  });
+
+  // tables: the floor holds the ERD, each table under the processes that use it
+  const floorTables = [...M.tables.values()];
+  const users = t => M.steps.filter(s => s.e.op === 'sql' && s.e.table === t.id).map(s => procX(s.proc));
+  const tw = 300;
+  const placed = floorTables.map(t => {
+    const xs = users(t), want = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+    // the columns the trace writes come first (up to twelve, the ones written most often), then the table's other
+    // columns in their order, up to nine in all; a slab never lists more than twelve
+    const all = t.columns || [], written = new Map();
+    M.steps.forEach(s => { if (s.e.op === 'sql' && s.e.table === t.id && s.e.kind !== 'select') (s.e.columns || []).forEach(c => written.set(c, (written.get(c) || 0) + 1)); });
+    const keep = new Set([...written.keys()].filter(c => all.includes(c)).sort((a, b) => written.get(b) - written.get(a)).slice(0, 12));
+    for (const c of all){ if (keep.size >= 9) break; keep.add(c); }
+    const cols = all.filter(c => keep.has(c)), more = all.length - cols.length;
+    return {t, want, cols, more, d: 74 + cols.length * 28 + (more ? 26 : 0)};
+  }).sort((a, b) => a.want - b.want);
+  // pack along x in rows: each table as near the processes that use it as the ones before it allow
+  const rows = [];
+  placed.forEach(p => {
+    for (let r = 0; ; r++){
+      rows[r] = rows[r] || {right: -Infinity, z: 0};
+      const x = Math.max(p.want, rows[r].right + LAYOUT.tableGap + tw / 2);
+      if (x - p.want < tw * .9 || r >= 3){ p.x = x; p.row = r; rows[r].right = x + tw / 2; break; }
+    }
+  });
+  let z = 160; rows.forEach((row, r) => { row.z = z; const deepest = Math.max(...placed.filter(p => p.row === r).map(p => p.d)); z += deepest + 90; });
+  const floorMin = Math.min(...placed.map(p => p.x - tw / 2), procX(procList[0].id) - 300) - 160;
+  const floorMax = Math.max(...placed.map(p => p.x + tw / 2), procX(procList[procList.length - 1].id) + 300) + 160;
+  const floorDepth = z + 120;
+  const floorGeo = new THREE.BoxGeometry(floorMax - floorMin, 16, floorDepth);
+  const floor = new THREE.Mesh(floorGeo, stdMat(C.floor, {rough: .95, opacity: LIGHT ? .9 : .85}));
+  floor.position.set((floorMin + floorMax) / 2, LAYOUT.floorY - 8, floorDepth / 2 - 40); floor.add(edgeLines(floorGeo, C.rule, .5)); scene.add(floor);
+  w.floor = {mesh: floor, x0: floorMin, x1: floorMax, z0: -40, z1: floorDepth - 40};
+  placed.forEach(p => {
+    const t = p.t, x = p.x, zz = rows[p.row].z + p.d / 2;
+    const top = textTexture(600, Math.round(600 * p.d / tw), (g, cw, ch) => {
+      g.fillStyle = LIGHT ? '#ffffff' : C.raised; g.fillRect(0, 0, cw, ch);
+      g.fillStyle = C.paper; g.textBaseline = 'middle';
+      fitText(g, t.id, cw - 50, 40, 700, FONT.mono); g.fillText(t.id, 26, 52);
+      g.fillStyle = C.rule; g.fillRect(0, 92, cw, 3);
+      g.fillStyle = C.pdim; g.font = `400 28px ${FONT.mono}`;
+      const rowPx = (ch - 110) / Math.max(p.cols.length + (p.more ? 1 : 0), 1);
+      p.cols.forEach((c, i) => g.fillText(c, 26, 110 + rowPx * (i + .5)));
+      if (p.more) g.fillText(`+${p.more} more`, 26, 110 + rowPx * (p.cols.length + .5));
+    });
+    const geo = new THREE.BoxGeometry(tw, 22, p.d);
+    const sideMat = stdMat(LIGHT ? '#ffffff' : C.raised, {rough: .9});
+    const topMat = new THREE.MeshStandardMaterial({map: top, roughness: .9});
+    const mesh = new THREE.Mesh(geo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
+    mesh.position.set(x, LAYOUT.floorY + 11, zz); mesh.add(edgeLines(geo, C.rule, .8)); scene.add(mesh);
+    // the row being read or written: a strip that lights up on the table's top
+    const stripGeo = new THREE.BoxGeometry(tw - 20, 6, 22);
+    const strip = new THREE.Mesh(stripGeo, stdMat(C.blue, {emissive: .6, opacity: 0})); strip.position.set(x, LAYOUT.floorY + 25, zz - p.d / 2 + 74); scene.add(strip);
+    const glowGeo = new THREE.BoxGeometry(tw + 14, 4, p.d + 14);
+    const glow = new THREE.Mesh(glowGeo, stdMat(C.blue, {emissive: .8, opacity: 0})); glow.position.set(x, LAYOUT.floorY + 2, zz); scene.add(glow);
+    // one strip per column row, lit when a write names that column: the texture is 600 px wide on a 300-wide slab,
+    // so a texture pixel is half a world unit, and the rows sit where the texture paints them
+    const chPx = Math.round(600 * p.d / tw), rowPx = (chPx - 110) / Math.max(p.cols.length + (p.more ? 1 : 0), 1), scale = p.d / chPx;
+    const colZ = {}, colStrips = {};
+    p.cols.forEach((c, i) => {
+      colZ[c] = zz - p.d / 2 + (110 + rowPx * (i + .5)) * scale;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(tw - 20, 2, Math.max(8, rowPx * scale * .7)), stdMat(C.blue, {emissive: .6, opacity: 0}));
+      m.position.set(x, LAYOUT.floorY + 23.5, colZ[c]); scene.add(m); colStrips[c] = m;
+    });
+    w.tables[t.id] = {mesh, strip, glow, colZ, colStrips, x, z: zz, d: p.d, w: tw, top: LAYOUT.floorY + 22};
+  });
+  // foreign keys: lines across the floor between tables
+  floorTables.forEach(t => (t.fks || []).forEach(fk => {
+    const a = w.tables[t.id], b = w.tables[fk]; if (!a || !b) return;
+    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a.x, LAYOUT.floorY + 2, a.z), new THREE.Vector3(b.x, LAYOUT.floorY + 2, b.z)]);
+    const line = new THREE.Line(geo, new THREE.LineDashedMaterial({color: col(C.dim), dashSize: 14, gapSize: 10, transparent: true, opacity: .8})); line.computeLineDistances(); scene.add(line);
+  }));
+
+  // transactions: a dashed box around the tables each one touches, up while the transaction is open
+  M.txs.forEach(tx => {
+    const ts = tx.tables.map(id => w.tables[id]).filter(Boolean);
+    let x0, x1, z0, z1;
+    if (ts.length){ x0 = Math.min(...ts.map(t => t.x - t.w / 2)) - 24; x1 = Math.max(...ts.map(t => t.x + t.w / 2)) + 24; z0 = Math.min(...ts.map(t => t.z - t.d / 2)) - 24; z1 = Math.max(...ts.map(t => t.z + t.d / 2)) + 24; }
+    else { const x = procX(tx.proc); x0 = x - 150; x1 = x + 150; z0 = 120; z1 = 380; }
+    const geo = new THREE.BoxGeometry(x1 - x0, 70, z1 - z0);
+    const box = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineDashedMaterial({color: col(C.teal), dashSize: 16, gapSize: 10, transparent: true, opacity: 0}));
+    box.computeLineDistances(); box.position.set((x0 + x1) / 2, LAYOUT.floorY + 35, (z0 + z1) / 2); scene.add(box);
+    const shell = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color: col(C.teal), transparent: true, opacity: 0, depthWrite: false})); shell.position.copy(box.position); scene.add(shell);
+    w.txs[tx.id] = {box, shell, anchor: new THREE.Vector3(x0, LAYOUT.floorY + 70, z0)};
+  });
+
+  // channels: a queue or a pub/sub channel is a pipe lying on its side, floating above the chimneys and spanning the
+  // processes that use it, so a message visibly rises out of one process and travels along to another
+  const chimneysTop = Math.max(...Object.values(w.procs).map(p => p.top));
+  [...M.channels.values()].forEach((c, i) => {
+    const users = M.steps.filter(s => (s.e.op === 'publish' || s.e.op === 'consume') && s.e.channel === c.id).map(s => procX(s.proc));
+    const x0 = users.length ? Math.min(...users) : 0, x1 = users.length ? Math.max(...users) : 0;
+    const len = Math.max(x1 - x0 + 260, 360), r = LAYOUT.channelR;
+    const geo = new THREE.CylinderGeometry(r, r, len, 48, 1);
+    const hex = M.stores.get(c.store)?.kind === 'redis' ? C.red : C.purple;
+    const mesh = new THREE.Mesh(geo, stdMat(lerpColor(C.raised, hex, .45), {opacity: .9, emissive: .12}));
+    mesh.rotation.z = Math.PI / 2;
+    mesh.position.set((x0 + x1) / 2, chimneysTop + LAYOUT.channelLift + i * (r * 2 + 50), 60);
+    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), new THREE.LineBasicMaterial({color: col(hex), transparent: true, opacity: .9})));
+    scene.add(mesh);
+    w.channels[c.id] = {mesh, hex, pos: mesh.position.clone(), len, r};
+  });
+
+  // outside services: discs at the back of the scene, behind the processes that call them
+  [...M.stores.values()].filter(s => s.kind === 'external').forEach((s, i) => {
+    const users = M.steps.filter(x => x.e.op === 'external' && x.e.store === s.id).map(x => procX(x.proc));
+    const x = users.length ? users.reduce((a, b) => a + b, 0) / users.length : 0;
+    const geo = new THREE.CylinderGeometry(110, 110, 26, 48);
+    const mesh = new THREE.Mesh(geo, stdMat(lerpColor(C.raised, C.purple, .35), {emissive: .1}));
+    mesh.position.set(x + i * 260, LAYOUT.externalY, LAYOUT.externalZ); mesh.add(edgeLines(geo, C.purple, .9)); scene.add(mesh);
+    w.externals[s.id] = {mesh, pos: mesh.position.clone()};
+  });
+
+  // the person asking: a figure beside the first process
+  const first = procList[0];
+  const ux = procX(first.id) - LAYOUT.userGap;
+  const ug = new THREE.Group(); ug.position.set(ux, 0, 0);
+  const bodyGeo = new THREE.CylinderGeometry(34, 46, 120, 32); const bodyM = new THREE.Mesh(bodyGeo, stdMat(C.amber, {rough: .5})); bodyM.position.y = 60 + LAYOUT.plinth; ug.add(bodyM);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(32, 32, 16), stdMat(C.amber, {rough: .5})); head.position.y = 160 + LAYOUT.plinth; ug.add(head);
+  const pg = new THREE.BoxGeometry(150, LAYOUT.plinth, 150); const pm = new THREE.Mesh(pg, stdMat(C.raised, {rough: .9})); pm.position.y = LAYOUT.plinth / 2; pm.add(edgeLines(pg, C.rule)); ug.add(pm);
+  scene.add(ug);
+  w.user = {group: ug, x: ux, head: new THREE.Vector3(ux, 200 + LAYOUT.plinth, 0)};
+
+  // arrows: one per message, built now and drawn on as its step plays
+  M.steps.forEach(s => {
+    const e = s.e;
+    let pts = null, hex = C.blue, radius = 3.2;
+    const at = (proc, depth) => new THREE.Vector3(procX(proc), frameY(Math.max(depth, 0)), 0);
+    if (e.op === 'send'){
+      const fromDepth = s.top !== null ? M.frames[s.top].depth : 0;
+      const a = at(e.from, fromDepth), b = at(e.to, s.receiverDepth);
+      const dir = Math.sign(b.x - a.x) || 1; a.x += dir * (S.w / 2 + 18); b.x -= dir * (S.w / 2 + 18);
+      const mid = a.clone().lerp(b, .5); mid.y = Math.max(a.y, b.y) + 160 + Math.abs(b.x - a.x) * .12; mid.z = 90;
+      pts = new THREE.QuadraticBezierCurve3(a, mid, b); hex = SEND_COLOR()[e.kind] || C.blue; radius = 4;
+    } else if (e.op === 'sql' && w.tables[e.table]){
+      const fromDepth = s.top !== null ? M.frames[s.top].depth : 0, t = w.tables[e.table];
+      const a = at(s.proc, fromDepth); a.z += S.w / 2 + 16;
+      const firstColumn = (e.columns || []).map(c => t.colZ[c]).find(v => v !== undefined);
+      const b = new THREE.Vector3(t.x, t.top + 4, firstColumn !== undefined ? firstColumn : t.z - t.d / 2 + 74);
+      const mid = new THREE.Vector3(lerp(a.x, b.x, .5), lerp(a.y, b.y, .4), Math.max(a.z, b.z) + 60);
+      pts = new THREE.QuadraticBezierCurve3(a, mid, b); hex = SQL_COLOR()[e.kind] || C.blue; radius = 2.6;
+    } else if ((e.op === 'publish' || e.op === 'consume') && w.channels[e.channel]){
+      // from the frame, up out of the front of the chimney, into the pipe's underside right above this process
+      const ch = w.channels[e.channel], fromDepth = s.top !== null ? M.frames[s.top].depth : 0;
+      const a = at(s.proc, fromDepth); a.z += S.w / 2 + 16;
+      const c = new THREE.Vector3(clamp(procX(s.proc), ch.pos.x - ch.len / 2 + 40, ch.pos.x + ch.len / 2 - 40), ch.pos.y - ch.r, ch.pos.z);
+      const [p0, p1] = e.op === 'publish' ? [a, c] : [c, a];
+      const mid = new THREE.Vector3(a.x, lerp(a.y, c.y, .55), a.z + 120);
+      pts = new THREE.QuadraticBezierCurve3(p0, mid, p1); hex = C.red; radius = 3;
+    } else if (e.op === 'external' && w.externals[e.store]){
+      const fromDepth = s.top !== null ? M.frames[s.top].depth : 0, c = w.externals[e.store].pos.clone();
+      const a = at(s.proc, fromDepth); a.z -= S.w / 2 + 16;
+      const mid = a.clone().lerp(c, .5); mid.y += 220;
+      pts = new THREE.QuadraticBezierCurve3(a, mid, c); hex = C.purple; radius = 3.4;
+    }
+    if (!pts) return;
+    const geo = new THREE.TubeGeometry(pts, 64, radius, 8, false);
+    const mat = new THREE.MeshBasicMaterial({color: col(hex), transparent: true, opacity: 0, depthWrite: false});
+    const tube = new THREE.Mesh(geo, mat); tube.visible = false; tube.renderOrder = 8; scene.add(tube);
+    const puck = new THREE.Mesh(new THREE.SphereGeometry(radius * 3.2, 20, 12), new THREE.MeshBasicMaterial({color: col(hex)})); puck.visible = false; puck.renderOrder = 9; scene.add(puck);
+    w.arrows[s.i] = {tube, puck, curve: pts, count: geo.index.count, hex, back: e.op === 'external' || (e.op === 'sql' && e.kind === 'select')};
+  });
+
+  // branches not taken: faint slabs beside the chimney, one per other path
+  M.steps.filter(s => s.e.op === 'branch').forEach(s => {
+    const depth = s.top !== null ? M.frames[s.top].depth + 1 : 0;
+    const list = (s.e.notTaken || []).slice(0, 3).map((nt, j) => {
+      const geo = new THREE.BoxGeometry(S.w * .8, S.h * .8, S.w * .8);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color: col(C.dim), transparent: true, opacity: 0, depthWrite: false}));
+      const e = edgeLines(geo, C.dim, 0); m.add(e);
+      m.position.set(procX(s.proc) + S.w / 2 + 150 + j * 40, frameY(depth) + j * (S.h + 14), -40 - j * 30); m.visible = false; scene.add(m);
+      return {mesh: m, edge: e, label: nt.label};
+    });
+    w.ghosts[s.i] = list;
+  });
+
+  // findings: a ruby marker on the corner of the frame they are about
+  M.steps.filter(s => s.e.op === 'finding').forEach(s => {
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(16), stdMat(C.red, {emissive: .5}));
+    m.visible = false; scene.add(m); w.findings[s.i] = {mesh: m, frame: s.top};
+  });
+  W = w;
+  buildLabels();
+  dirty = true;
+}
+
+/* ======================================================================================================
+   State at a position. pos runs from 0 to N: step i plays while pos is in [i, i + 1). Everything drawn is a
+   function of pos alone, so scrubbing, stepping back and playing all land on the same picture.
+   ====================================================================================================== */
+let pos = 0;
+const stepOf = p => Math.min(Math.floor(p), N - 1);
+function lastTouch(){
+  // per frame and per table: the most recent step at or before each step that touched it, for "recency"
+  const frameAt = M.frames.map(() => []), tableAt = {};
+  M.steps.forEach(s => {
+    if (s.top !== null && s.top !== undefined) frameAt[s.top].push(s.i);
+    if (s.frame !== undefined) frameAt[s.frame].push(s.i);
+    if (s.e.op === 'sql') (tableAt[s.e.table] = tableAt[s.e.table] || []).push(s.i);
+  });
+  return {frameAt, tableAt};
+}
+const TOUCH = lastTouch();
+const latestBefore = (list, i) => { let r = -1; for (const x of list || []) { if (x <= i) r = x; else break; } return r; };
+const recencyOf = (list, i) => { const at = latestBefore(list, i); return at < 0 ? 0 : Math.exp(-(i - at) / LABELS.recency); };
+
+function frameState(f, i, k){
+  // visible, its height offset and opacity at step i, k of the way through it
+  if (f.push > i || (f.pop !== null && f.pop < i)) return null;
+  if (f.push === i){ const e = ease(clamp(k / .85)); return {dy: (1 - e) * 120, alpha: e}; }
+  if (f.pop === i){ const e = ease(clamp(k / .85)); return {dy: e * 90, alpha: 1 - e}; }
+  return {dy: 0, alpha: 1};
+}
+
+function renderState(){
+  if (!W) return;
+  const i = stepOf(pos), k = pos >= N ? 1 : motionOf(i, pos - i), s = M.steps[i];
+  const active = s ? (s.e.op === 'call' ? s.frame : s.e.op === 'return' ? s.frame : s.top) : null;
+
+  W.frames.forEach((fw, id) => {
+    const f = M.frames[id], st = frameState(f, i, k);
+    fw.mesh.visible = !!st;
+    if (!st) return;
+    fw.mesh.position.y = fw.home + st.dy;
+    const isActive = id === active, onActiveProc = s && f.proc === (s.proc || s.e.from);
+    const a = st.alpha * (isActive ? 1 : onActiveProc ? .92 : .7);
+    fw.side.opacity = fw.cap.opacity = a; fw.outline.material.opacity = a * (isActive ? 1 : .55);
+    fw.cap.emissiveIntensity = isActive ? .35 : 0;
+    fw.mesh.scale.setScalar(isActive ? 1.04 : 1);
+  });
+
+  // processes appear when they first take part
+  procList.forEach(p => {
+    const pw = W.procs[p.id], first = M.firstStep[p.id] ?? 0;
+    const a = first < i ? 1 : first === i ? clamp(k * 2) : 0;
+    pw.group.visible = a > 0; pw.rim.material.opacity = .7 * a; pw.glass.material.opacity = (LIGHT ? .07 : .06) * a;
+    const isActive = s && (s.proc === p.id || s.e.to === p.id);
+    pw.rim.material.color = col(isActive ? C.amber : C.rule);
+  });
+
+  // arrows: the current one is drawn on as it plays; earlier ones fade over a few steps
+  Object.entries(W.arrows).forEach(([si, a]) => {
+    si = +si;
+    if (si > i){ a.tube.visible = a.puck.visible = false; return; }
+    a.tube.visible = true;
+    if (si === i){
+      const e = ease(clamp(k / .8));
+      a.tube.geometry.setDrawRange(0, Math.floor(a.count * e / 3) * 3); a.tube.material.opacity = .95;
+      a.puck.visible = k < .98;
+      const u = a.back ? (k < .5 ? ease(k * 2) : 1 - ease((k - .5) * 2)) : e;
+      a.puck.position.copy(a.curve.getPoint(clamp(u)));
+    } else {
+      a.tube.geometry.setDrawRange(0, Infinity); a.puck.visible = false;
+      // an old query or message fades away; a hop between processes stays as a faint line, the shape of the flow
+      const age = i - si, hop = M.steps[si].e.op === 'send';
+      if (!showTrail || (age > 14 && !hop)){ a.tube.visible = false; return; }
+      a.tube.material.opacity = age > 14 ? .08 : .12 + .7 * Math.exp(-age / 3);
+    }
+  });
+
+  // tables: a strip lights in the colour of what happened to the row, then settles
+  const sqlColor = SQL_COLOR();
+  Object.entries(W.tables).forEach(([id, t]) => {
+    const at = latestBefore(TOUCH.tableAt[id], i);
+    const allStrips = [t.strip, ...Object.values(t.colStrips)];
+    allStrips.forEach(m => { m.material.opacity = 0; });
+    if (at < 0){ t.glow.material.opacity = 0; return; }
+    const e = M.steps[at].e, hex = sqlColor[e.kind];
+    // a write that names its columns lights those rows; anything else lights the strip under the table's name
+    const named = (e.columns || []).map(c => t.colStrips[c]).filter(Boolean);
+    const lit = named.length ? named : [t.strip];
+    t.glow.material.color = t.glow.material.emissive = col(hex);
+    const age = i - at + (at === i ? k - 1 : 0);
+    const flash = at === i ? clamp((k - .55) / .2) : Math.exp(-age / 2.5);
+    t.glow.material.opacity = .55 * flash;
+    lit.forEach(m => {
+      m.material.color = m.material.emissive = col(hex);
+      // a column's strip stays see-through, so the column name under it can still be read
+      m.material.opacity = m === t.strip ? .25 + .7 * flash : .12 + .33 * flash;
+      m.scale.x = e.kind === 'insert' && at === i ? clamp((k - .55) / .3, .02, 1) : e.kind === 'delete' && at === i ? 1 - clamp((k - .6) / .3, 0, .98) : 1;
+    });
+  });
+
+  // transactions: open from begin to commit or rollback; a flash at the end in the colour of the outcome
+  M.txs.forEach(tx => {
+    const b = W.txs[tx.id]; if (!b) return;
+    const open = tx.begin <= i && (tx.end === null || tx.end >= i);
+    const closing = tx.end === i, ended = tx.end !== null && tx.end < i;
+    const hex = closing && tx.action === 'rollback' ? C.red : C.teal;
+    b.box.material.color = col(hex); b.shell.material.color = col(hex);
+    b.box.material.opacity = open ? (closing ? 1 - clamp((k - .6) / .4) : tx.begin === i ? clamp(k * 1.5) : .95) : ended && i - tx.end < 2 ? .15 : 0;
+    b.shell.material.opacity = closing ? .18 * Math.sin(Math.PI * clamp(k / .6)) : open ? .04 : 0;
+  });
+
+  // channels and outside services: brighter while they are in use
+  Object.entries(W.channels).forEach(([id]) => { const c = W.channels[id]; const use = s && (s.e.channel === id) ? 1 : 0; c.mesh.material.emissiveIntensity = .12 + .5 * use; });
+  Object.entries(W.externals).forEach(([id]) => { const x = W.externals[id]; const use = s && s.e.op === 'external' && s.e.store === id ? 1 : 0; x.mesh.material.emissiveIntensity = .1 + .5 * use; x.mesh.rotation.y = pos * .4; });
+
+  // branches not taken: shown from the branch until the frame that made it returns
+  Object.entries(W.ghosts).forEach(([si, list]) => {
+    si = +si; const st = M.steps[si], owner = st.top !== null ? M.frames[st.top] : null;
+    const until = owner && owner.pop !== null ? owner.pop : N;
+    const a = si > i || i > until ? 0 : si === i ? clamp(k * 1.6) : .9;
+    list.forEach(g => { g.mesh.visible = a > 0; g.mesh.material.opacity = .14 * a; g.edge.material.opacity = .7 * a; });
+  });
+
+  Object.entries(W.findings).forEach(([si, fd]) => {
+    si = +si; const fr = fd.frame !== null ? M.frames[fd.frame] : null;
+    const show = si <= i && (!fr || fr.pop === null || fr.pop >= i) && fr;
+    fd.mesh.visible = !!show; if (!show) return;
+    const fw = W.frames[fd.frame];
+    fd.mesh.position.set(fw.x + LAYOUT.slab.w / 2 - 6, fw.mesh.position.y + LAYOUT.slab.h / 2 + 14, LAYOUT.slab.w / 2 - 6);
+    fd.mesh.rotation.y = pos * 1.2; fd.mesh.scale.setScalar(si === i ? 1 + .4 * Math.sin(Math.PI * clamp(k)) : 1);
+  });
+
+  W.user.group.visible = true;
+}
+
+/* ======================================================================================================
+   Labels. Most text is painted on the objects (a frame's class and method, a table's columns) or lives in the line
+   along the top and the panel, so only things with no surface of their own get a floating label. Each pass:
+   score every candidate for this step, place them from the highest score down at the first of eight positions
+   (its previous one first) where it collides with nothing already placed, trying shorter versions before giving
+   up, and fade the rest out. The way web maps place their labels: greedy by priority on a screen grid, with fades
+   and a bonus for staying put so labels do not flicker.
+   ====================================================================================================== */
+const labelLayer = document.getElementById('labels');
+let LBL = [];
+const POSITIONS = {
+  right: (x, y, w, h, g) => [x + g, y - h / 2], left: (x, y, w, h, g) => [x - g - w, y - h / 2],
+  top: (x, y, w, h, g) => [x - w / 2, y - g - h], bottom: (x, y, w, h, g) => [x - w / 2, y + g],
+  'top-right': (x, y, w, h, g) => [x + g * .7, y - g * .7 - h], 'top-left': (x, y, w, h, g) => [x - g * .7 - w, y - g * .7 - h],
+  'bottom-right': (x, y, w, h, g) => [x + g * .7, y + g * .7], 'bottom-left': (x, y, w, h, g) => [x - g * .7 - w, y + g * .7],
+};
+const ORDER_SIDE = ['right', 'left', 'top-right', 'top-left', 'bottom-right', 'bottom-left', 'top', 'bottom'];
+const ORDER_TOP = ['top', 'top-right', 'top-left', 'right', 'left', 'bottom', 'bottom-right', 'bottom-left'];
+
+function label(id, cls, variants, anchor, score, {order = ORDER_SIDE, size = null, firstVariant = null} = {}){
+  // variants: longest first, each [html, minPx]: the version needs the object it labels to be at least minPx on screen.
+  // firstVariant(), when given, is the longest version this pass may use: a component not in use shows its quiet tag
+  const el = document.createElement('div'); el.className = 'lbl ' + cls; labelLayer.appendChild(el);
+  const lb = {id, el, variants: variants.map(([html, minPx]) => ({html, minPx, w: 0, h: 0})), anchor, score, order, size, firstVariant,
+    shown: false, opacity: 0, target: 0, variant: -1, posName: null, off: [0, 0], fadeFrom: 0, fadeAt: 0};
+  LBL.push(lb); return lb;
+}
+function measureLabels(){
+  LBL.forEach(lb => lb.variants.forEach(v => { lb.el.innerHTML = v.html; v.w = lb.el.offsetWidth; v.h = lb.el.offsetHeight; }));
+  LBL.forEach(lb => { if (lb.variant >= 0) lb.el.innerHTML = lb.variants[lb.variant].html; });
+}
+
+// the type icons on component tags: 24-unit line drawings in the tag's colour
+const ICON = {
+  browser: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 6.5h.01M10 6.5h.01"/></svg>',
+  phone: '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18h2"/></svg>',
+  server: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9h3.5M2.5 15h3.5M18 9h3.5M18 15h3.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/></svg>',
+  db: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v13c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-13"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg>',
+  channel: '<svg viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="5"/><path d="M8 12h8M13.5 9.5 16 12l-2.5 2.5"/></svg>',
+  external: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3z"/></svg>',
+  tx: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>',
+  note: '<svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5z"/></svg>',
+  branch: '<svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-11.5 6.5"/></svg>',
+};
+const procIcon = p => p.kind === 'browser' ? ICON.browser : p.kind === 'phone' ? ICON.phone : ICON.server;
+/** A component tag: quiet (icon and name) or active (outlined, with the runtime after the name). */
+const tag = (type, icon, name, sub, active) =>
+  `<span class="tag t-${type} ${active ? 'active' : 'quiet'}">${icon}<span>${esc(name)}</span>${active && sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>`;
+/** An event callout: a card with a bar in the colour of the kind of event, a small kind line, the text and a detail line. */
+const callout = (kindClass, kindText, html, detail) =>
+  `<span class="callout c-${kindClass}">${kindText ? `<span class="kind">${kindText}</span>` : ''}${html}${detail ? `<small>${detail}</small>` : ''}</span>`;
+
+function sqlVerb(kind){ return {select: 'reads', insert: 'inserts into', update: 'updates', delete: 'deletes from'}[kind]; }
+// the columns a write names, as the label and the step sentence say them: "sets status, error" or "writes a, b, c +2"
+function columnList(e){
+  if (!e.columns || !e.columns.length || e.kind === 'select' || e.kind === 'delete') return '';
+  const shown = e.columns.slice(0, 4).map(c => esc(c)).join(', ');
+  return `${e.kind === 'update' ? 'sets' : 'writes'} ${shown}${e.columns.length > 4 ? ` +${e.columns.length - 4}` : ''}`;
+}
+function buildLabels(){
+  LBL.forEach(lb => lb.el.remove()); LBL = [];
+  const now = () => stepOf(pos);
+  const cur = () => M.steps[now()];
+  const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  // components: a quiet tag unless the step involves them
+  procList.forEach(p => {
+    const pw = W.procs[p.id];
+    const inUse = () => { const s = cur(); return !!s && (s.proc === p.id || s.e.to === p.id || s.e.from === p.id); };
+    label('proc:' + p.id, '', [[tag('proc', procIcon(p), p.label, p.runtime || p.kind, true), 0], [tag('proc', procIcon(p), p.label, '', false), 0]],
+      () => (M.firstStep[p.id] ?? 0) <= now() ? v3(pw.x, pw.top + 14, 0) : null,
+      () => inUse() ? .9 : .34, {order: ORDER_TOP, size: () => LAYOUT.slab.w, firstVariant: () => inUse() ? 0 : 1});
+  });
+
+  const q = TRACE.scenario && TRACE.scenario.input;
+  if (q) label('user', '', [[callout('user', esc(TRACE.scenario.who || 'The request'), `“${esc(q)}”`, ''), 0], [callout('user', '', `“${esc(q)}”`, ''), 0]],
+    () => W.user.head, () => .55 + .4 * Math.exp(-now() / 6), {order: ORDER_TOP});
+
+  // what happens now: one callout for the current step; earlier ones only with Earlier steps on
+  M.steps.forEach(s => {
+    const e = s.e, here = () => now() === s.i, rec = () => { const i = now(); return s.i > i || !showTrail ? 0 : Math.exp(-(i - s.i) / LABELS.recency); };
+    const arrow = W.arrows[s.i];
+    const onArrow = u => () => (s.i <= now() && arrow ? arrow.curve.getPoint(u) : null);
+    const trail = k => () => here() ? k : (showTrail ? .1 + .45 * rec() : 0);
+    if (e.op === 'send' && arrow){
+      const route = `${esc(M.procs.get(e.from).label)} → ${esc(M.procs.get(e.to).label)}`;
+      label('send:' + s.i, '', [[callout(e.kind, esc(e.kind), esc(e.label || e.kind), route), 0], [callout(e.kind, '', esc(e.label || e.kind), ''), 0]],
+        onArrow(.5), trail(1), {order: ORDER_TOP});
+    } else if (e.op === 'sql' && arrow){
+      const cols = columnList(e);
+      const detail = [cols, e.rows ? `${e.rows} row${e.rows > 1 ? 's' : ''}` : '', e.tx ? 'in ' + esc(e.tx) : ''].filter(Boolean).join(' · ');
+      const what = `<code>${esc(e.table)}</code>${(e.repeat || 1) > 1 ? ` ×${e.repeat}` : ''}`;
+      label('sql:' + s.i, '', [[callout(e.kind, sqlVerb(e.kind), what, detail), 0], [callout(e.kind, sqlVerb(e.kind), what, cols), 0], [callout(e.kind, '', `${sqlVerb(e.kind)} ${what}`, ''), 0]],
+        () => (s.i <= now() && arrow ? W.tables[e.table] && v3(W.tables[e.table].x + W.tables[e.table].w / 2, W.tables[e.table].top, W.tables[e.table].z) : null),
+        trail(.96));
+    } else if ((e.op === 'publish' || e.op === 'consume') && arrow){
+      label(e.op + ':' + s.i, '', [[callout(e.op, e.op === 'publish' ? 'publishes' : 'receives', esc(e.label || ''), esc(M.channels.get(e.channel).name)), 0], [callout(e.op, '', esc(e.label || ''), ''), 0]],
+        onArrow(.5), trail(.95), {order: ORDER_TOP});
+    } else if (e.op === 'external' && arrow){
+      label('ext:' + s.i, '', [[callout('external', 'calls out', esc(e.label || 'request'), esc(M.stores.get(e.store).label)), 0], [callout('external', '', esc(e.label || 'request'), ''), 0]],
+        onArrow(.5), trail(.95), {order: ORDER_TOP});
+    } else if (e.op === 'branch'){
+      (W.ghosts[s.i] || []).forEach((g, j) => label(`ghost:${s.i}:${j}`, '',
+        [[`<span class="tag ghost">${ICON.branch}<span>Not taken: ${esc(g.label)}</span><span class="sub">if not ${esc(e.condition)}</span></span>`, 40], [`<span class="tag ghost">${ICON.branch}<span>Not taken: ${esc(g.label)}</span></span>`, 0]],
+        () => g.mesh.visible ? g.mesh.position.clone().add(v3(LAYOUT.slab.w * .4, 0, 0)) : null, () => here() ? .9 : .2 + .4 * rec()));
+    } else if (e.op === 'finding'){
+      const fd = W.findings[s.i];
+      const gist = e.text.length > 52 ? e.text.slice(0, 50).replace(/\s+\S*$/, '') + '…' : e.text;
+      label('finding:' + s.i, '', [[callout('finding', 'finding · ' + esc(e.kind), esc(e.text), ''), 0], [callout('finding', 'finding · ' + esc(e.kind), esc(gist), ''), 0]],
+        () => fd && fd.mesh.visible ? fd.mesh.position : null, () => here() ? .97 : .3 + .3 * rec(), {order: ['top-right', 'right', 'top-left', 'left', 'top', 'bottom-right', 'bottom-left', 'bottom'],
+          firstVariant: () => here() ? 0 : 1});   // the whole finding on its own step, its gist after
+    }
+  });
+
+  M.txs.forEach(tx => {
+    const b = W.txs[tx.id];
+    label('tx:' + tx.id, '', [[`<span class="tag tx${tx.action === 'rollback' ? ' rollback' : ''}">${ICON.tx}<span>Transaction ${esc(tx.id)}</span><span class="sub">${esc(tx.owner)}</span></span>`, 0],
+      [`<span class="tag tx${tx.action === 'rollback' ? ' rollback' : ''}">${ICON.tx}<span>Transaction ${esc(tx.id)}</span></span>`, 0]],
+      () => { const i = now(); return tx.begin <= i && (tx.end === null || tx.end >= i) ? b.anchor : null; },
+      () => { const i = now(); return i === tx.begin || i === tx.end ? .92 : .6; }, {order: ['top-left', 'top', 'left', 'top-right', 'bottom-left'],
+        firstVariant: () => { const i = now(); return i === tx.begin || i === tx.end ? 0 : 1; }});
+  });
+
+  [...M.channels.values()].forEach(c => {
+    const cw = W.channels[c.id];
+    const inUse = () => { const s = cur(); return !!s && s.e.channel === c.id; };
+    label('chan:' + c.id, '', [[tag('chan', ICON.channel, c.name, c.kind === 'pubsub' ? 'pub/sub' : c.kind, true), 0], [tag('chan', ICON.channel, c.name, '', false), 0]],
+      // on top of the pipe, above the process using it now; otherwise at the pipe's end
+      () => { const s = cur(); return inUse() ? v3(clamp(procX(s.proc), cw.pos.x - cw.len / 2 + 40, cw.pos.x + cw.len / 2 - 40), cw.pos.y + cw.r, cw.pos.z) : cw.pos.clone().add(v3(cw.len / 2, 0, 0)); },
+      () => inUse() ? .9 : .3, {order: ORDER_TOP, size: () => 140, firstVariant: () => inUse() ? 0 : 1});
+  });
+  [...M.stores.values()].filter(s => s.kind === 'external').forEach(st => {
+    const x = W.externals[st.id];
+    const inUse = () => { const s = cur(); return !!s && s.e.op === 'external' && s.e.store === st.id; };
+    label('store:' + st.id, '', [[tag('ext', ICON.external, st.label, 'outside service', true), 0], [tag('ext', ICON.external, st.label, '', false), 0]],
+      () => x.pos.clone().add(v3(0, 20, 0)), () => inUse() ? .9 : .3, {order: ORDER_TOP, size: () => 220, firstVariant: () => inUse() ? 0 : 1});
+  });
+  M.stores.forEach(st => { if (st.kind === 'postgres' && W.floor){ const f = W.floor;
+    const inUse = () => { const s = cur(); return !!s && (s.e.op === 'sql' || s.e.op === 'tx'); };
+    label('floor:' + st.id, '', [[tag('db', ICON.db, st.label, `${M.tables.size} tables`, true), 0], [tag('db', ICON.db, st.label, '', false), 0]],
+      () => v3(f.x0 + 40, LAYOUT.floorY, f.z0 + 40), () => inUse() ? .6 : .3, {order: ['top-right', 'right', 'top'], firstVariant: () => inUse() ? 0 : 1}); } });
+  // the reader's comments, on their step, at what they were left on
+  COMMENTS.forEach((c, k) => {
+    const gist = c.comment.length > 90 ? c.comment.slice(0, 88).replace(/\s+\S*$/, '') + '…' : c.comment;
+    label('note:' + k, '', [[`<span class="tag note">${ICON.note}<span>${esc(gist)}</span></span>`, 0]],
+      () => now() === c.step ? nodePoint(c.node, c.step) : null, () => now() === c.step ? .93 : 0, {order: ['top-left', 'left', 'top', 'top-right', 'right']});
+  });
+  measureLabels();
+}
+
+// the collision grid: rectangles bucketed into cells, so a test only looks at its neighbours
+function makeGrid(){
+  const cells = new Map(), cs = LABELS.cell;
+  const keys = r => { const out = []; for (let x = Math.floor(r[0] / cs); x <= Math.floor(r[2] / cs); x++) for (let y = Math.floor(r[1] / cs); y <= Math.floor(r[3] / cs); y++) out.push(x + ',' + y); return out; };
+  return {
+    hits: r => keys(r).some(k => (cells.get(k) || []).some(o => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1])),
+    add: r => keys(r).forEach(k => { if (!cells.has(k)) cells.set(k, []); cells.get(k).push(r); }),
+  };
+}
+const tmpV = new THREE.Vector3();
+function toScreen(v){
+  tmpV.copy(v).project(camera);
+  if (tmpV.z > 1 || tmpV.z < -1) return null;
+  return [(tmpV.x + 1) / 2 * window.innerWidth, (1 - tmpV.y) / 2 * window.innerHeight];
+}
+// the screen size, in pixels, of an object of world size `size` at point v
+function pxSize(v, size){ const d = camera.position.distanceTo(v); return size / (2 * d * Math.tan(camera.fov * Math.PI / 360)) * window.innerHeight; }
+const raycaster = new THREE.Raycaster();
+function hidden(v){
+  // the anchor is behind a solid object: a frame slab or a table
+  const dir = v.clone().sub(camera.position), d = dir.length(); raycaster.set(camera.position, dir.normalize()); raycaster.far = d - 30;
+  const solid = W.frames.filter(f => f.mesh.visible).map(f => f.mesh).concat(Object.values(W.tables).map(t => t.mesh));
+  return raycaster.intersectObjects(solid, false).length > 0;
+}
+function keepOuts(){
+  const out = [];
+  ['hud', 'panel', 'bar', 'help', 'code', 'note'].forEach(id => { const el = document.getElementById(id); if (el && el.getClientRects().length && getComputedStyle(el).display !== 'none'){ const r = el.getBoundingClientRect(); out.push([r.left - 6, r.top - 6, r.right + 6, r.bottom + 6]); } });
+  // the stack that is running right now is never covered: every frame on the process of this step
+  const s = M.steps[stepOf(pos)], proc = s ? (s.e.op === 'send' ? s.e.from : s.proc) : null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  W.frames.forEach((fw, id) => {
+    if (!fw.mesh.visible || M.frames[id].proc !== proc) return;
+    const m = fw.mesh; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox;
+    for (const cx of [bb.min.x, bb.max.x]) for (const cy of [bb.min.y, bb.max.y]) for (const cz of [bb.min.z, bb.max.z]){
+      const p = toScreen(m.localToWorld(new THREE.Vector3(cx, cy, cz))); if (!p) continue;
+      x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
+    }
+  });
+  if (isFinite(x0)){ out.push([x0, y0, x1, y1]); out.frame = true; }
+  return out;
+}
+
+let lastPass = 0, lastPassStep = -1, wallNow = 0;
+function placeLabels(force){
+  const grid = makeGrid(), pad = LABELS.pad, vw = window.innerWidth, vh = window.innerHeight;
+  const outs = keepOuts(); outs.forEach(r => grid.add(r));
+  // an anchor under the top line, the panel or the controls is out of view, like one behind an object
+  const covered = p => outs.slice(0, outs.length - (outs.frame ? 1 : 0)).some(r => p[0] > r[0] && p[0] < r[2] && p[1] > r[1] && p[1] < r[3]);
+  const cands = [];
+  LBL.forEach(lb => {
+    const a = lb.anchor(); lb.screen = null;
+    if (!a){ lb.target = 0; return; }
+    const p = toScreen(a);
+    if (!p || p[0] < 0 || p[0] > vw || p[1] < 0 || p[1] > vh || covered(p) || hidden(a)){ lb.target = 0; return; }
+    lb.screen = p; lb.px = lb.size ? pxSize(a, lb.size()) : Infinity;
+    // the bonus for staying put only helps a label that still has a reason to show
+    const base = lb.score();
+    if (base < LABELS.minScore){ lb.target = 0; return; }
+    const score = base + (lb.shown ? LABELS.stick : 0);
+    cands.push([score, lb]);
+  });
+  // a label mid-fade keeps its decision until the fade ends; a label fading in also keeps its spot in the grid
+  const fading = lb => !force && lb.opacity > 0 && lb.opacity < 1 && wallNow - lb.fadeAt < LABELS.fadeMs;
+  cands.filter(([, lb]) => fading(lb) && lb.target === 1 && lb.rect).forEach(([, lb]) => grid.add(lb.rect));
+  cands.sort((a, b) => b[0] - a[0]);
+  for (const [, lb] of cands){
+    if (fading(lb)) continue;
+    let placedAt = null;
+    for (let vi = lb.firstVariant ? lb.firstVariant() : 0; vi < lb.variants.length && !placedAt; vi++){
+      const v = lb.variants[vi]; if (lb.px < v.minPx && vi < lb.variants.length - 1) continue;
+      const names = lb.posName ? [lb.posName, ...lb.order.filter(o => o !== lb.posName)] : lb.order;
+      const order = [];
+      LABELS.rings.forEach(ring => names.forEach(name => order.push([name, ring])));
+      if (lb.posName && lb.ring) order.unshift([lb.posName, lb.ring]);
+      for (const [name, ring] of order){
+        const [x, y] = POSITIONS[name](lb.screen[0], lb.screen[1], v.w, v.h, LABELS.gap * ring);
+        const r = [x - pad, y - pad, x + v.w + pad, y + v.h + pad];
+        const room = lb.shown ? 0 : LABELS.enterPad - pad;
+        const test = [r[0] - room, r[1] - room, r[2] + room, r[3] + room];
+        if (r[0] < 4 || r[1] < 4 || r[2] > vw - 4 || r[3] > vh - 4 || grid.hits(test)) continue;
+        placedAt = {vi, name, ring, x, y, r}; break;
+      }
+    }
+    const was = lb.target;
+    if (placedAt){
+      grid.add(placedAt.r); lb.rect = placedAt.r; lb.target = 1; lb.posName = placedAt.name; lb.ring = placedAt.ring;
+      lb.off = [placedAt.x - lb.screen[0], placedAt.y - lb.screen[1]];
+      if (lb.variant !== placedAt.vi){ lb.variant = placedAt.vi; lb.el.innerHTML = lb.variants[lb.variant].html; }
+    } else lb.target = 0;
+    if (was !== lb.target) lb.fadeAt = wallNow;
+  }
+  LBL.forEach(lb => { if (!cands.some(c => c[1] === lb) && lb.target !== 0){ lb.target = 0; lb.fadeAt = wallNow; } });
+  lastPass = wallNow; lastPassStep = stepOf(pos);
+}
+function drawLabels(dt){
+  LBL.forEach(lb => {
+    const step = dt / LABELS.fadeMs;
+    lb.opacity = lb.target ? Math.min(1, lb.opacity + step) : Math.max(0, lb.opacity - step);
+    lb.shown = lb.target === 1;
+    if (lb.opacity <= 0){ if (lb.el.style.opacity !== '0') lb.el.style.opacity = '0'; return; }
+    const a = lb.anchor(); const p = a && toScreen(a);
+    if (!p){ lb.el.style.opacity = '0'; return; }
+    const x = p[0] + lb.off[0], y = p[1] + lb.off[1];
+    lb.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    lb.el.style.opacity = lb.opacity.toFixed(3);
+    const v = lb.variants[lb.variant]; if (v) lb.rect = [x - LABELS.pad, y - LABELS.pad, x + v.w + LABELS.pad, y + v.h + LABELS.pad];
+  });
+}
+
+/* ---------- the line along the top and the panel ---------- */
+const hudBox = document.getElementById('hud');
+hudBox.addEventListener('click', () => { if (hudBox.classList.contains('cut') || hudBox.classList.contains('open')){ const open = hudBox.classList.toggle('open'); hudBox.classList.toggle('cut', !open); resize(); } });
+const hud = {q: document.getElementById('hudq'), title: document.getElementById('hudtitle'), now: document.getElementById('hudnow'), trail: document.getElementById('hudtrail')};
+hud.q.textContent = TRACE.question ? 'The question: ' + TRACE.question : 'Walkthrough';
+hud.title.textContent = TRACE.title || document.title;
+function sentence(s){
+  if (!s) return '';
+  const e = s.e, P = id => esc(M.procs.get(id)?.label || id), fr = id => id !== null && id !== undefined ? M.frames[id] : null;
+  if (e.note) return esc(e.note);
+  const name = f => f ? `<b>${esc(f.cls)}.${esc(f.method)}</b>` : 'the process';
+  switch (e.op){
+    case 'call': return `${P(s.proc)} calls ${name(fr(s.frame))}.`;
+    case 'return': return `${name(fr(s.frame))} returns${e.value ? ' ' + esc(e.value) : ''}.`;
+    case 'send': return `${P(e.from)} sends <b>${esc(e.label || e.kind)}</b> to ${P(e.to)}.`;
+    case 'sql': return `${name(fr(s.top))} ${sqlVerb(e.kind)} <b>${esc(e.table)}</b>${columnList(e) ? ` (${columnList(e)})` : ''}${e.tx ? ` in transaction ${esc(e.tx)}` : ''}.`;
+    case 'tx': return `Transaction <b>${esc(e.id)}</b> ${e.action === 'begin' ? 'begins' : e.action === 'commit' ? 'commits' : 'rolls back'}${e.owner ? ' (' + esc(e.owner) + ')' : ''}.`;
+    case 'publish': return `${name(fr(s.top))} publishes ${esc(e.label || '')} on <b>${esc(M.channels.get(e.channel).name)}</b>.`;
+    case 'consume': return `${P(s.proc)} receives ${esc(e.label || '')} from <b>${esc(M.channels.get(e.channel).name)}</b>.`;
+    case 'external': return `${name(fr(s.top))} calls <b>${esc(M.stores.get(e.store).label)}</b>: ${esc(e.label || '')}.`;
+    case 'branch': return `${name(fr(s.top))} checks <b>${esc(e.condition)}</b>: ${esc(e.taken)}.`;
+    case 'finding': return `<b>${esc(e.kind)}</b>: ${esc(e.text)}`;
+  }
+  return '';
+}
+function stackTrail(s){
+  if (!s) return '';
+  const proc = s.e.op === 'send' ? s.e.from : s.proc;
+  const i = s.i, ids = M.frames.filter(f => f.proc === proc && f.push <= i && (f.pop === null || f.pop >= i)).map(f => f.id);
+  if (!ids.length) return '';
+  return `<span>${esc(M.procs.get(proc).label)}: ${ids.map((id, j) => j === ids.length - 1 ? `<b>${esc(M.frames[id].cls)}.${esc(M.frames[id].method)}</b>` : `${esc(M.frames[id].cls)}.${esc(M.frames[id].method)}`).join(' › ')}</span>`;
+}
+// A file reference is a relative link to the file in this checkout, so it opens wherever the page is: in a host
+// app, which says so with window.WALKTHROUGH_HOST_OPENS_FILES and is asked to open the file in its own editor (the page keeps
+// its place), or from disk or any server, where the link loads the file itself.
+function refLink(ref){
+  if (!ref) return '';
+  const [path, line] = ref.split(':');
+  const href = `${SOURCE && SOURCE.root ? SOURCE.root : '.'}/${path}`;
+  return `<a class="ref" href="${esc(href)}" data-path="${esc(path)}"${line ? ` data-line="${esc(line)}"` : ''} title="${esc(path)}${line ? ', line ' + esc(line) : ''}">${esc(ref)}</a>`;
+}
+/* ---------- the code drawer ----------
+   A file reference opens the code beside the scene, so the reader reads a method next to the stack running it and
+   closing the drawer leaves everything as it was. The page fetches each file the trace cites relative to itself when
+   it opens and keeps it, so a host whose file links expire still shows the code later. Opened from disk the fetch fails, and a reference is a plain link to the file. */
+const CODE = new Map();   // path → {text} | {failed} | {pending: Promise}
+const servedOverHttp = /^https?:$/.test(location.protocol);
+const fileUrl = path => `${SOURCE && SOURCE.root ? SOURCE.root : '.'}/${path}`;
+function fetchCode(path){
+  if (CODE.has(path)) return CODE.get(path).pending || Promise.resolve(CODE.get(path));
+  const pending = fetch(fileUrl(path), {credentials: 'omit'})
+    .then(r => r.ok ? r.text().then(text => ({text})) : {failed: `the file server answered ${r.status}`})
+    .catch(e => ({failed: e.message || 'the file could not be read'}))
+    .then(result => { CODE.set(path, result); return result; });
+  CODE.set(path, {pending});
+  return pending;
+}
+function citedPaths(){
+  const paths = new Set(), add = ref => { if (ref) paths.add(ref.split(':')[0]); };
+  M.frames.forEach(f => add(f.ref));
+  M.steps.forEach(s => { add(s.e.ref); (s.e.notTaken || []).forEach(n => add(n.ref)); });
+  AUDIT.items.forEach(it => add(it.ref));
+  return [...paths];
+}
+// a few at a time, the current step's file first
+function prefetchCode(){
+  if (!servedOverHttp) return;
+  const queue = citedPaths();
+  const next = () => { const path = queue.shift(); if (path) fetchCode(path).then(next); };
+  for (let k = 0; k < 4; k++) next();
+}
+const codeBox = document.getElementById('code'), codeBody = document.getElementById('codebody');
+const codeWholeBtn = document.getElementById('codewhole'), codeAppBtn = document.getElementById('codeapp');
+let codeShown = null, codeWhole = false;   // {path, line, signature}
+function openCode(ref, signature = ''){
+  const [path, lineText] = ref.split(':');
+  codeShown = {path, line: +lineText || 0, signature};
+  codeBox.hidden = false; dirty = true; lastPassStep = -1;
+  document.getElementById('codepath').textContent = path + (codeShown.line ? ':' + codeShown.line : '');
+  document.getElementById('codesig').textContent = signature;
+  codeAppBtn.hidden = !(window.WALKTHROUGH_HOST_OPENS_FILES && window.ReactNativeWebView);
+  const shown = codeShown, entry = CODE.get(path);
+  if (entry && entry.text !== undefined) drawCode(entry.text);
+  else { codeBody.innerHTML = '<div class="note">Reading the file…</div>'; fetchCode(path).then(r => { if (codeShown === shown) r.text !== undefined ? drawCode(r.text) : drawCodeFailure(r.failed); }); }
+}
+function drawCode(text){
+  const lines = text.split('\n'), at = codeShown.line;
+  const from = codeWhole || !at ? 1 : Math.max(1, at - 30), to = codeWhole || !at ? lines.length : Math.min(lines.length, at + 70);
+  let h = from > 1 ? `<div class="more">${from - 1} lines above · Whole file shows them</div>` : '';
+  for (let n = from; n <= to; n++) h += `<div class="ln${n === at ? ' cited' : ''}"><span>${n}</span><span>${esc(lines[n - 1])}</span></div>`;
+  if (to < lines.length) h += `<div class="more">${lines.length - to} lines below · Whole file shows them</div>`;
+  codeBody.innerHTML = h;
+  const cited = codeBody.querySelector('.ln.cited');
+  if (cited) codeBody.scrollTop = cited.offsetTop - codeBody.clientHeight / 3; else codeBody.scrollTop = 0;
+}
+function drawCodeFailure(why){
+  codeBody.innerHTML = `<div class="note">The page could not read this file (${esc(why)}). ${servedOverHttp ? '' : 'Opened from disk, a browser does not let a page read the files beside it. '}<a class="ref" href="${esc(fileUrl(codeShown.path))}">Open the file itself</a>.</div>`;
+}
+function closeCode(){ codeShown = null; codeBox.hidden = true; dirty = true; lastPassStep = -1; }
+/** The current step's method: its frame's ref, else the step's own. */
+function stepRef(i){
+  const s = M.steps[i]; if (!s) return null;
+  const id = s.frame ?? s.top, f = id !== null && id !== undefined ? M.frames[id] : null;
+  if (s.e.ref && s.e.op !== 'call') return {ref: s.e.ref, signature: f ? `${f.cls}.${f.signature || f.method}` : ''};
+  return f && f.ref ? {ref: f.ref, signature: `${f.cls}.${f.signature || f.method}`} : null;
+}
+function openStepCode(){ const r = stepRef(stepOf(pos)); if (r) openCode(r.ref, r.signature); }
+document.getElementById('codeclose').onclick = closeCode;
+codeWholeBtn.onclick = () => { codeWhole = !codeWhole; codeWholeBtn.setAttribute('aria-pressed', codeWhole); const e = codeShown && CODE.get(codeShown.path); if (e && e.text !== undefined) drawCode(e.text); };
+codeAppBtn.onclick = () => { if (codeShown) window.ReactNativeWebView.postMessage(JSON.stringify({type: 'open-file', path: codeShown.path, line: codeShown.line || undefined})); };
+document.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a.ref[data-path]');
+  if (!a || a.closest('#code')) return;
+  if (!servedOverHttp && !CODE.has(a.dataset.path)) return;   // from disk: the plain link
+  e.preventDefault();
+  const step = M.steps[stepOf(pos)], f = step ? M.frames[step.frame ?? step.top] : null;
+  const ref = a.dataset.path + (a.dataset.line ? ':' + a.dataset.line : '');
+  openCode(ref, f && f.ref && f.ref.startsWith(a.dataset.path) ? `${f.cls}.${f.signature || f.method}` : '');
+});
+/** The words a step shows that are worth reading: what the researcher wrote, not the sentence the page makes up. */
+function readingOf(s){
+  const e = s.e;
+  if (e.note) return e.note;
+  if (e.op === 'finding') return e.text;
+  if (e.op === 'branch') return `${e.condition} ${e.taken}`;
+  if (e.op === 'call' && M.frames[s.frame].note) return M.frames[s.frame].note;
+  return '';
+}
+const MOTION = M.steps.map(s => TIMING.motion[s.e.op] || .6);
+const READ = M.steps.map(s => { const w = readingOf(s).split(/\s+/).filter(Boolean).length; return w ? Math.min(TIMING.maxRead, TIMING.readBase + w / TIMING.wordsPerSecond) : TIMING.glance; });
+const DUR = M.steps.map((_, i) => MOTION[i] + READ[i]);
+/** How far step i's motion has got when the step is `frac` of the way through: the motion runs first, then the step holds to be read. */
+const motionOf = (i, frac) => clamp(frac * DUR[i] / MOTION[i]);
+const readOf = (i, frac) => clamp((frac * DUR[i] - MOTION[i]) / READ[i]);
+/* ---------- comments ----------
+   A comment names the step and, when the reader clicked something in the scene first, what it is about (a method, a
+   table, a process, a channel, an outside service). Inside a host app (a WebView with
+   window.ReactNativeWebView) the comments are posted to the host as walkthrough-comments messages, and Send posts
+   walkthrough-send so the host can hand them to its agent. Anywhere else they are kept in the browser and Copy comments copies the same message. */
+const COMMENTS = [];
+const inTheApp = !!(window.ReactNativeWebView && window.ReactNativeWebView.postMessage);
+const pagePath = (SOURCE && SOURCE.page) || location.pathname.split('/').slice(-3).join('/');
+const COMMENTS_KEY = 'walkthrough.comments:' + pagePath;
+let selection = null, selectionBox = null;   // {kind, id}
+(Array.isArray(window.WALKTHROUGH_SAVED_COMMENTS) ? window.WALKTHROUGH_SAVED_COMMENTS : (() => { try { return JSON.parse(store.get(COMMENTS_KEY) || '[]'); } catch { return []; } })())
+  .filter(c => c && c.type === 'page-comment' && typeof c.comment === 'string').forEach(c => COMMENTS.push({...c}));
+if (inTheApp) window.ReactNativeWebView.postMessage(JSON.stringify({type: 'walkthrough-ready', page: pagePath}));
+function commentsChanged(){
+  if (inTheApp) window.ReactNativeWebView.postMessage(JSON.stringify({type: 'walkthrough-comments', page: pagePath, comments: COMMENTS}));
+  else store.set(COMMENTS_KEY, JSON.stringify(COMMENTS));
+  document.getElementById('commentstab').textContent = COMMENTS.length ? `Comments (${COMMENTS.length})` : 'Comments';
+  buildLabels(); lastPassStep = -1; dirty = true; renderPanel(true);
+}
+const plain = html => { const t = document.createElement('textarea'); t.innerHTML = String(html).replace(/<[^>]+>/g, ''); return t.value; };
+/** What a selection is, in words: "the table accounts", "the method ChatService.sendMessage (path:line)". */
+function nodeWords(node){
+  if (!node) return '';
+  if (node.kind === 'frame'){ const f = M.frames[node.id]; return `the method ${f.cls}.${f.method}${f.ref ? ` (${f.ref})` : ''}`; }
+  if (node.kind === 'table') return `the table ${node.id}`;
+  if (node.kind === 'proc') return `the process ${M.procs.get(node.id).label}`;
+  if (node.kind === 'channel') return `the channel ${M.channels.get(node.id).name}`;
+  if (node.kind === 'external') return `the outside service ${M.stores.get(node.id).label}`;
+  return '';
+}
+/** Where a comment is: the step, what happens in it, and what it is about. */
+function whereOf(i, node){
+  const s = M.steps[i], f = s ? M.frames[s.frame ?? s.top] : null;
+  const about = node ? `, on ${nodeWords(node)}` : f ? `, in ${f.cls}.${f.method}${f.ref ? ` (${f.ref})` : ''}` : '';
+  // the short sentence the page writes for the step, not the step's note: a location, not an explanation
+  const action = s ? plain(sentence({...s, e: {...s.e, note: undefined}})).replace(/\.$/, '') : '';
+  return `Step ${i + 1} of ${N} (${action})${about}`;
+}
+/** The point in the scene a comment is pinned to: what it is about, else the step's running frame. */
+function nodePoint(node, step){
+  const v = (x, y, z) => new THREE.Vector3(x, y, z);
+  if (node && node.kind === 'frame' && W.frames[node.id] && W.frames[node.id].mesh.visible) return W.frames[node.id].mesh.position.clone().add(v(-LAYOUT.slab.w / 2, 0, 0));
+  if (node && node.kind === 'table' && W.tables[node.id]) return v(W.tables[node.id].x - W.tables[node.id].w / 2, W.tables[node.id].top, W.tables[node.id].z);
+  if (node && node.kind === 'proc' && W.procs[node.id]) return v(W.procs[node.id].x, W.procs[node.id].top, 0);
+  if (node && node.kind === 'channel' && W.channels[node.id]) return W.channels[node.id].pos.clone();
+  if (node && node.kind === 'external' && W.externals[node.id]) return W.externals[node.id].pos.clone();
+  const s = M.steps[step], id = s ? (s.frame ?? s.top) : null;
+  return id !== null && id !== undefined && W.frames[id] ? W.frames[id].mesh.position.clone().add(v(-LAYOUT.slab.w / 2, 0, 0)) : null;
+}
+function select(node, mesh){
+  selection = node;
+  if (selectionBox){ W.scene.remove(selectionBox); selectionBox.geometry.dispose(); selectionBox = null; }
+  if (node && mesh){ selectionBox = new THREE.BoxHelper(mesh, col(C.amber)); selectionBox.material.depthTest = false; selectionBox.renderOrder = 20; W.scene.add(selectionBox); }
+  dirty = true; renderPanel(true);
+}
+/** What is under the pointer: a method's frame first (it sits inside its process's glass), then the rest. */
+function selectAt(x, y){
+  const m = new THREE.Vector2(x / window.innerWidth * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(m, camera); raycaster.far = Infinity;
+  const first = (meshes, toNode) => { const hit = raycaster.intersectObjects(meshes.filter(o => o.visible), false)[0]; return hit ? [toNode(hit.object), hit.object] : null; };
+  const found = first(W.frames.map(f => f.mesh), o => ({kind: 'frame', id: o.userData.frame}))
+    || first(Object.entries(W.tables).map(([id, t]) => (t.mesh.userData.node = {kind: 'table', id}, t.mesh)), o => o.userData.node)
+    || first(Object.entries(W.channels).map(([id, c]) => (c.mesh.userData.node = {kind: 'channel', id}, c.mesh)), o => o.userData.node)
+    || first(Object.entries(W.externals).map(([id, e]) => (e.mesh.userData.node = {kind: 'external', id}, e.mesh)), o => o.userData.node)
+    || first(Object.entries(W.procs).map(([id, p]) => (p.glass.userData.node = {kind: 'proc', id}, p.glass)), o => o.userData.node);
+  if (found) select(found[0], found[0].kind === 'proc' ? W.procs[found[0].id].group : found[1]); else select(null, null);
+}
+const noteBox = document.getElementById('note'), noteText = document.getElementById('notetext');
+let noteFor = null;   // {step, node}
+function openNote(){
+  const i = stepOf(pos); noteFor = {step: i, node: selection};
+  stopPlaying();
+  document.getElementById('noteon').innerHTML = `Comment on <b>step ${i + 1}</b>${selection ? `, on <b>${esc(nodeWords(selection))}</b>` : ''}`;
+  noteText.value = ''; noteBox.hidden = false; dirty = true; lastPassStep = -1;
+  setTimeout(() => noteText.focus(), 0);
+}
+function closeNote(){ noteBox.hidden = true; noteFor = null; dirty = true; lastPassStep = -1; }
+function saveNote(){
+  const text = noteText.value.trim();
+  if (!text || !noteFor){ closeNote(); return; }
+  COMMENTS.push({type: 'page-comment', where: whereOf(noteFor.step, noteFor.node), comment: text, step: noteFor.step, ...(noteFor.node ? {node: noteFor.node} : {})});
+  closeNote(); commentsChanged();
+}
+document.getElementById('commentbtn').onclick = () => { foldMore(); resize(); openNote(); };
+document.getElementById('notesave').onclick = saveNote;
+document.getElementById('notecancel').onclick = closeNote;
+noteText.addEventListener('keydown', e => {
+  if (e.key === 'Escape'){ e.preventDefault(); closeNote(); }
+  else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); saveNote(); }
+  e.stopPropagation();
+});
+/** The message a host app would receive: the same text, for Copy comments in a browser. */
+const commentsText = () => [`Comments on ${pagePath}:`, '', ...COMMENTS.map((c, k) => `${k + 1}. ${c.where}: ${c.comment.trim().split('\n').join('\n' + ' '.repeat(String(k + 1).length + 2))}`)].join('\n');
+let tab = 'step', lastPanelStep = -2;
+const panelBody = document.getElementById('panelbody');
+function renderPanel(force){
+  const i = stepOf(pos);
+  if (!force && i === lastPanelStep) return; lastPanelStep = i;
+  if (codeShown){ const r = stepRef(i); if (r && r.ref.split(':')[0] + ':' + (+r.ref.split(':')[1] || 0) !== codeShown.path + ':' + codeShown.line) openCode(r.ref, r.signature); }
+  const s = M.steps[i];
+  hud.now.innerHTML = sentence(s); hud.trail.innerHTML = stackTrail(s);
+  // on a phone a long description shows two lines and says so; a tap opens it whole
+  hudBox.classList.remove('open'); requestAnimationFrame(() => hudBox.classList.toggle('cut', hud.now.scrollHeight > hud.now.clientHeight + 2));
+  document.getElementById('pos').textContent = `${Math.min(i + 1, N)} / ${N}`;
+  if (tab === 'step'){
+    if (!s){ panelBody.innerHTML = ''; return; }
+    const f = s.frame !== undefined ? M.frames[s.frame] : s.top !== null ? M.frames[s.top] : null;
+    let h = `<h3>Step ${i + 1}</h3><p><span class="op">${esc(s.e.op)}</span>${sentence(s)}</p>`;
+    if (s.e.ref && s.e.op !== 'call') h += `<p>${refLink(s.e.ref)}</p>`;
+    if (s.e.op === 'branch' && (s.e.notTaken || []).length) h += `<h3>Not taken</h3>` + s.e.notTaken.map(n => `<p>${esc(n.label)}<br>${refLink(n.ref)}</p>`).join('');
+    if (selection) h += `<h3>Selected</h3><p>${esc(nodeWords(selection))} · <kbd>M</kbd> to comment on it</p>`;
+    if (f){
+      h += `<h3>${s.e.op === 'call' || s.e.op === 'return' ? 'The method' : 'Running in'}</h3><div class="sig">${esc(f.cls)}.${esc(f.signature || f.method)}</div>`;
+      h += `<p>${esc(f.visibility)} · ${esc(f.layer)} · depth ${f.depth + 1} on ${esc(M.procs.get(f.proc).label)}</p><p>${refLink(f.ref)}</p>`;
+      if (f.note && s.e.op !== 'call') h += `<p>${esc(f.note)}</p>`;
+      if (f.returns) h += `<h3>Returns</h3><p>${esc(f.returns)}</p>`;
+    }
+    panelBody.innerHTML = h;
+  } else if (tab === 'comments'){
+    let h = `<h3>Your comments</h3>`;
+    h += COMMENTS.length ? `<ol>${COMMENTS.map((c, k) => `<li data-step="${c.step}" class="${c.step === i ? 'cur' : ''}"><button type="button" class="del" data-del="${k}" aria-label="Delete the comment">✕</button><span class="where">${esc(c.where)}</span>${esc(c.comment)}</li>`).join('')}</ol>`
+      : '<p>None yet. Click a method, a table or a process to select it, then press M or Comment.</p>';
+    if (COMMENTS.length) h += inTheApp ? '<p><button type="button" class="primary" id="sendcomments">Send</button></p>'
+      : '<p><button type="button" class="primary" id="copycomments">Copy comments</button> <span id="copied"></span></p>';
+    panelBody.innerHTML = h;
+  }
+}
+panelBody.addEventListener('click', e => {
+  const del = e.target.closest('[data-del]');
+  if (del){ COMMENTS.splice(+del.dataset.del, 1); commentsChanged(); return; }
+  if (e.target.closest('#sendcomments')){
+    // the app puts them in the message box of the session the page was opened from; the page starts a fresh list
+    window.ReactNativeWebView.postMessage(JSON.stringify({type: 'walkthrough-send', page: pagePath, comments: COMMENTS}));
+    COMMENTS.length = 0; commentsChanged();
+    return;
+  }
+  if (e.target.closest('#copycomments')){
+    const text = commentsText(), done = () => { const c = document.getElementById('copied'); if (c){ c.textContent = 'Copied'; c.className = 'copied'; } };
+    // a sandboxed page may not reach the clipboard: then the message is shown to select and copy by hand
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(done).catch(() => {
+      panelBody.insertAdjacentHTML('beforeend', `<textarea class="message" readonly>${esc(text)}</textarea>`); panelBody.querySelector('textarea.message').select();
+    });
+    return;
+  }
+  const li = e.target.closest('li[data-step]'); if (li && !e.target.closest('a')){ jump(+li.dataset.step); }
+});
+// the step the reader was on, so reopening the page (after opening a file from it, say) carries on from there
+const STEP_KEY = 'walkthrough.step:' + location.pathname.split('/').slice(-2).join('/');
+document.querySelectorAll('#panel .tabs button').forEach(b => b.addEventListener('click', () => {
+  tab = b.dataset.tab; document.querySelectorAll('#panel .tabs button').forEach(x => x.setAttribute('aria-selected', x === b)); renderPanel(true);
+}));
+
+/* ---------- camera focus: everything the current step involves, fitted into the free area of the screen ---------- */
+function pointsOf(i){
+  const s = M.steps[i]; if (!s || !W) return [new THREE.Vector3()];
+  const pts = [], S = LAYOUT.slab;
+  const id = s.frame ?? s.top;
+  if (id !== null && id !== undefined){ const f = M.frames[id], x = procX(f.proc), y = frameY(f.depth); pts.push(new THREE.Vector3(x - S.w / 2, y - S.h, 0), new THREE.Vector3(x + S.w / 2, y + S.h * 2, 0)); }
+  else { const x = procX(s.proc || s.e.from); pts.push(new THREE.Vector3(x, frameY(0), 0)); }
+  const a = W.arrows[i]; if (a) [0, .25, .5, .75, 1].forEach(u => pts.push(a.curve.getPoint(u)));
+  if (s.e.op === 'sql' && W.tables[s.e.table]){ const t = W.tables[s.e.table]; pts.push(new THREE.Vector3(t.x - t.w / 2, t.top, t.z - t.d / 2), new THREE.Vector3(t.x + t.w / 2, t.top, t.z + t.d / 2)); }
+  if (s.e.op === 'tx' && W.txs[s.e.id]){ const bx = W.txs[s.e.id].box; bx.geometry.computeBoundingBox(); const bb = bx.geometry.boundingBox; pts.push(bb.min.clone().add(bx.position), bb.max.clone().add(bx.position)); }
+  if ((s.e.op === 'publish' || s.e.op === 'consume') && W.channels[s.e.channel]){ const ch = W.channels[s.e.channel], x = clamp(procX(s.proc), ch.pos.x - ch.len / 2, ch.pos.x + ch.len / 2); pts.push(new THREE.Vector3(x - 160, ch.pos.y + ch.r + 40, ch.pos.z), new THREE.Vector3(x + 160, ch.pos.y + ch.r + 40, ch.pos.z)); }
+  if (s.e.op === 'branch') (W.ghosts[i] || []).forEach(g => pts.push(g.mesh.position.clone().add(new THREE.Vector3(S.w * .5, 0, 0))));
+  if (i === 0 && W.user) pts.push(W.user.head.clone());
+  return pts;
+}
+// the centre of the points and the nearest distance, from the current angle, at which all of them sit inside the
+// free area of the screen with a margin; never closer than a stack is readable from
+function fitPoints(points, {margin = 70, min: minDist = 1100} = {}){
+  const box = new THREE.Box3().setFromPoints(points), c = box.getCenter(new THREE.Vector3());
+  const f = screenFrame(), saved = {t: view.target.clone(), d: view.dist};
+  view.target.copy(c);
+  const fits = d => { view.dist = d; applyCamera(); return points.every(v => { const p = toScreen(v); return p && p[0] > margin && p[0] < window.innerWidth - f.right - margin && p[1] > f.top + margin && p[1] < window.innerHeight - f.bottom - margin; }); };
+  let lo = 200, hi = 40000;
+  for (let k = 0; k < 22; k++){ const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+  view.target.copy(saved.t); view.dist = saved.d; applyCamera();
+  // never closer than a stack reads from; a narrow, tall screen (a phone) shows less across, so it keeps further back
+  const freeW = window.innerWidth - f.right, freeH = window.innerHeight - f.top - f.bottom;
+  return {target: c, dist: Math.max(hi, minDist * clamp(1.4 / Math.max(freeW / Math.max(freeH, 1), .1), 1, 3))};
+}
+function overview(){
+  const box = new THREE.Box3();
+  Object.values(W.procs).forEach(p => box.expandByPoint(new THREE.Vector3(p.x, p.top, 0)));
+  box.expandByPoint(new THREE.Vector3(W.floor.x0, LAYOUT.floorY, W.floor.z1)); box.expandByPoint(new THREE.Vector3(W.floor.x1, LAYOUT.floorY, W.floor.z0));
+  box.expandByPoint(new THREE.Vector3(W.user.x, 0, 0));
+  Object.values(W.externals).forEach(x => box.expandByPoint(x.pos));
+  const c = box.getCenter(new THREE.Vector3());
+  // the nearest distance at which every corner of the scene lands inside the free area of the screen
+  const f = screenFrame(), m = 30, corners = [];
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+  const saved = {t: view.target.clone(), d: view.dist};
+  view.target.copy(c);
+  const fits = d => { view.dist = d; applyCamera(); return corners.every(v => { const p = toScreen(v); return p && p[0] > m && p[0] < window.innerWidth - f.right - m && p[1] > f.top + m && p[1] < window.innerHeight - f.bottom - m; }); };
+  let lo = 300, hi = 40000;
+  for (let k = 0; k < 24; k++){ const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+  view.target.copy(saved.t); view.dist = saved.d; applyCamera();
+  viewGoal.target.copy(c); viewGoal.dist = hi;
+}
+
+/* ---------- controls ---------- */
+let playing = false, speed = 1, follow = true;
+const scrub = document.getElementById('scrub'), followBtn = document.getElementById('follow');
+/* Playing. Holding Space or the Hold to play button plays; letting go stops on the spot, and the camera is the
+   reader's to move. Autoplay plays on without holding. Starting to play, either way, puts the camera back on the
+   current step at the usual angle and zoom, so wherever the reader wandered, the story picks up in view. */
+let holding = false, autoplay = false;
+const hint = document.getElementById('hint');
+function setPlaying(p){
+  const starting = p && !playing;
+  playing = p;
+  hint.classList.toggle('on', p);
+  if (p && pos >= N - .001) pos = 0;
+  if (starting){ zoomBias = 1; viewGoal.az = HOME.az; viewGoal.el = HOME.el; setFollow(true); aimAt(stepOf(pos)); lastAim = stepOf(pos); }
+}
+// stops where it is: the end of the walkthrough, a step chosen by hand, the scrub bar
+function stopPlaying(){ autoplay = false; playing = false; hint.classList.remove('on'); document.getElementById('autoplaybtn').setAttribute('aria-pressed', false); }
+function setAutoplay(a){ autoplay = a; setPlaying(a || holding); document.getElementById('autoplaybtn').setAttribute('aria-pressed', a); }
+function setHolding(h){ if (holding === h) return; holding = h; setPlaying(h || autoplay); document.getElementById('holdplay').classList.toggle('on', h); }
+// on a touch screen, the play button does what holding Space does
+const holdBtn = document.getElementById('holdplay');
+holdBtn.addEventListener('pointerdown', e => { e.preventDefault(); capture(holdBtn, e.pointerId); setHolding(true); });
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => holdBtn.addEventListener(t, () => setHolding(false)));
+holdBtn.addEventListener('contextmenu', e => e.preventDefault());
+const autoBtn = document.getElementById('autoplaybtn');
+autoBtn.onclick = () => setAutoplay(!autoplay);
+document.getElementById('morebtn').onclick = () => {
+  const open = document.body.classList.toggle('showmore');
+  document.getElementById('morebtn').setAttribute('aria-expanded', open); resize();
+};
+function setFollow(f){ follow = f; followBtn.setAttribute('aria-pressed', f); }
+function jump(i){ pos = clamp(i, 0, N - 1) + .999; stopPlaying(); dirty = true; if (follow) aimAt(stepOf(pos)); }
+// the reader's zoom while following: every step's fitted distance is multiplied by it, so zooming in stays zoomed in
+let zoomBias = 1;
+function aimAt(i){ const g = fitPoints(pointsOf(i)); viewGoal.target.copy(g.target); viewGoal.dist = clamp(g.dist * zoomBias, 250, 30000); }
+// earlier steps: off by default, so only the step playing has an arrow and a label; on, earlier ones show faded
+let showTrail = store.get('walkthrough.trail') === 'on';
+const trailBtn = document.getElementById('trail');
+function setTrail(t){ showTrail = t; trailBtn.setAttribute('aria-pressed', t); store.set('walkthrough.trail', t ? 'on' : 'off'); dirty = true; lastPassStep = -1; }
+setTrail(showTrail);
+trailBtn.onclick = () => setTrail(!showTrail);
+document.getElementById('back').onclick = () => jump(Math.ceil(pos) - 2);
+document.getElementById('fwd').onclick = () => jump(Math.floor(pos) + 1);
+document.getElementById('speed').onchange = e => speed = +e.target.value;
+scrub.max = N * 100;
+scrub.oninput = () => { pos = clamp(+scrub.value / 100, 0, N); stopPlaying(); dirty = true; if (follow) aimAt(stepOf(pos)); };
+followBtn.onclick = () => { setFollow(!follow); if (follow){ zoomBias = 1; aimAt(stepOf(pos)); } };
+document.getElementById('overview').onclick = () => { setFollow(false); zoomBias = 1; overview(); };
+// choosing something from ⋯ folds ⋯ away, so the panel or the comment box has the room
+const foldMore = () => { if (document.body.classList.contains('showmore')){ document.body.classList.remove('showmore'); document.getElementById('morebtn').setAttribute('aria-expanded', false); } };
+document.getElementById('panelbtn').onclick = () => { foldMore(); document.body.classList.toggle('nopanel'); resize(); };
+let themeChoice = 'auto';
+function applyTheme(choice){
+  themeChoice = choice;
+  if (choice === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', choice);
+  document.getElementById('theme').textContent = 'Theme: ' + choice;
+  buildWorld(); renderState();
+}
+document.getElementById('theme').onclick = () => applyTheme(themeChoice === 'auto' ? (LIGHT ? 'dark' : 'light') : themeChoice === 'dark' ? 'light' : 'dark');
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => themeChoice === 'auto' && applyTheme('auto'));
+const held = new Set();
+const speedBy = d => { const el = document.getElementById('speed'); el.selectedIndex = clamp(el.selectedIndex + d, 0, el.options.length - 1); el.onchange({target: el}); };
+const helpCard = document.getElementById('help'), helpBtn = document.getElementById('helpbtn');
+function toggleHelp(show = helpCard.hidden){ helpCard.hidden = !show; helpBtn.setAttribute('aria-expanded', show); helpBtn.setAttribute('aria-pressed', show); dirty = true; }
+helpBtn.onclick = () => toggleHelp();
+window.addEventListener('keydown', e => {
+  if (e.target.closest('input,select,textarea') || e.metaKey || e.ctrlKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === ' '){ e.preventDefault(); if (!e.repeat) setHolding(true); }
+  else if (k === 'Enter'){ e.preventDefault(); if (!e.repeat) setAutoplay(!autoplay); }
+  else if (k === 'ArrowRight') jump(Math.floor(pos) + 1);
+  else if (k === 'ArrowLeft') jump(Math.ceil(pos) - 2);
+  else if (k === 'f') followBtn.click();
+  else if (k === 'h') setTrail(!showTrail);
+  else if (k === 'm') openNote();
+  else if (k === 'o') document.getElementById('overview').click();
+  else if (k === 't') document.getElementById('theme').click();
+  else if (k === 'p') document.getElementById('panelbtn').click();
+  else if (k === '[') speedBy(-1);
+  else if (k === ']') speedBy(1);
+  else if (k === '?' || k === '/') toggleHelp();
+  else if (k === 'Escape'){ if (!helpCard.hidden) toggleHelp(false); else if (codeShown) closeCode(); else if (selection) select(null, null); }
+  else if (k === 'c') codeShown ? closeCode() : openStepCode();
+  else if ('wasdqerv+=-_'.includes(k)){ held.add(k); e.preventDefault(); }
+});
+window.addEventListener('keyup', e => held.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
+window.addEventListener('keyup', e => { if (e.key === ' ') setHolding(false); });
+window.addEventListener('blur', () => { held.clear(); setHolding(false); });
+// held keys move the camera every frame, in units of the current distance so a key feels the same near and far
+function moveByKeys(dt){
+  if (!held.size || (held.size === 1 && held.has('shift'))) return false;
+  const fast = held.has('shift') ? 3 : 1, k = dt / 1000 * fast;
+  const az = view.az * Math.PI / 180;
+  const fwd = new THREE.Vector3(-Math.sin(az), 0, -Math.cos(az)), right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az));
+  const step = view.dist * .7 * k;
+  let panned = false;
+  if (held.has('w')){ view.target.addScaledVector(fwd, step); panned = true; }
+  if (held.has('s')){ view.target.addScaledVector(fwd, -step); panned = true; }
+  if (held.has('a')){ view.target.addScaledVector(right, -step); panned = true; }
+  if (held.has('d')){ view.target.addScaledVector(right, step); panned = true; }
+  if (['q', 'e', 'r', 'v'].some(x => held.has(x))) viewGoal.az = viewGoal.el = null;
+  if (held.has('q')) view.az += 70 * k;
+  if (held.has('e')) view.az -= 70 * k;
+  if (held.has('r')) view.el = clamp(view.el + 45 * k, -10, 85);
+  if (held.has('v')) view.el = clamp(view.el - 45 * k, -10, 85);
+  if (held.has('+') || held.has('=')) zoomAt(null, Math.exp(-1.4 * k));
+  if (held.has('-') || held.has('_')) zoomAt(null, Math.exp(1.4 * k));
+  if (panned){ viewGoal.target.copy(view.target); setFollow(false); }
+  return true;
+}
+window.addEventListener('keydown', e => { if (e.key === 'Shift') held.add('shift'); });
+window.addEventListener('keyup', e => { if (e.key === 'Shift') held.delete('shift'); });
+
+/* Moving around. A mouse: drag turns, right-, middle- or Shift-drag pans, the wheel zooms toward the pointer.
+   A trackpad: drag turns, two-finger scroll pans, pinch zooms toward the pointer (Chrome, Edge and Firefox send a pinch
+   as a wheel event with ctrlKey; Safari sends gesture events). A wheel event does not say which device sent it, so the
+   page guesses (a trackpad scrolls sideways and in fractions; a wheel in whole notches) and the Scroll button overrides
+   the guess. Panning stops following the current step; turning and zooming keep it, and following keeps the zoom. */
+const panBy = (dx, dy) => {
+  const s = view.dist * Math.tan(camera.fov * Math.PI / 360) * 2 / window.innerHeight;
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+  view.target.addScaledVector(right, -dx * s).addScaledVector(up, dy * s); viewGoal.target.copy(view.target);
+  setFollow(false); dirty = true;
+};
+// zoom by `factor` (under 1 is closer) toward the point under the pointer, so what you aim at stays under the pointer
+function zoomAt(client, factor){
+  const next = clamp(view.dist * factor, 250, 30000); factor = next / view.dist;
+  // while following, zoom about the centre so the step stays in view; otherwise toward the pointer
+  if (client && !follow){
+    const m = new THREE.Vector2(client[0] / window.innerWidth * 2 - 1, -(client[1] / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(m, camera);
+    const forward = new THREE.Vector3(); camera.getWorldDirection(forward);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(forward, view.target), hit = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(plane, hit)){ view.target.copy(hit.clone().add(view.target.clone().sub(hit).multiplyScalar(factor))); viewGoal.target.copy(view.target); }
+  }
+  view.dist = next; zoomBias = clamp(zoomBias * factor, .1, 10);
+  viewGoal.dist = follow ? view.dist : null; dirty = true;
+}
+let scrollMode = store.get('walkthrough.scroll') || 'auto', trackpadSeen = false;
+const scrollBtn = document.getElementById('scrollmode');
+const showScrollMode = () => scrollBtn.textContent = 'Scroll: ' + {auto: 'auto', pan: 'pans', zoom: 'zooms'}[scrollMode];
+showScrollMode();
+scrollBtn.onclick = () => { scrollMode = {auto: 'pan', pan: 'zoom', zoom: 'auto'}[scrollMode]; store.set('walkthrough.scroll', scrollMode); showScrollMode(); };
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const px = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1;
+  const dx = e.deltaX * px, dy = e.deltaY * px;
+  if (e.ctrlKey){ zoomAt([e.clientX, e.clientY], Math.exp(dy * .01)); return; }       // a pinch, or Ctrl and the wheel
+  if (e.deltaMode === 0 && (dx !== 0 || !Number.isInteger(e.deltaY))) trackpadSeen = true;
+  const pans = scrollMode === 'pan' || (scrollMode === 'auto' && trackpadSeen && e.deltaMode === 0);
+  if (pans){ if (e.shiftKey && !e.deltaX){ panBy(-dy, 0); } else if (e.altKey){ view.az += dx * .15; view.el = clamp(view.el - dy * .1, -10, 85); dirty = true; } else panBy(-dx, -dy); }
+  else zoomAt([e.clientX, e.clientY], Math.exp(dy * .0015));
+}, {passive: false});
+// Safari's pinch
+let gestureStart = null;
+canvas.addEventListener('gesturestart', e => { e.preventDefault(); gestureStart = view.dist; });
+canvas.addEventListener('gesturechange', e => { e.preventDefault(); if (gestureStart) zoomAt([e.clientX, e.clientY], gestureStart / e.scale / view.dist); });
+canvas.addEventListener('gestureend', e => { e.preventDefault(); gestureStart = null; });
+
+// pointer capture keeps a drag going outside the element; a pointer the browser does not track cannot be captured, which
+// must never stop the gesture itself
+function capture(el, id){ try { el.setPointerCapture(id); } catch { /* the gesture goes on without capture */ } }
+let drag = null;
+// fingers on a touch screen: one turns (as a mouse drag does), two pan together and pinch to zoom
+const fingers = new Map();
+let pinch = null;   // {dist, mid}
+const pinchOf = () => { const [a, b] = [...fingers.values()]; return {dist: Math.hypot(a.x - b.x, a.y - b.y), mid: [(a.x + b.x) / 2, (a.y + b.y) / 2]}; };
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  capture(canvas, e.pointerId); canvas.classList.add('drag'); if (e.button === 1) e.preventDefault();
+  if (e.pointerType === 'touch'){
+    fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if (fingers.size === 2){ pinch = pinchOf(); drag = null; return; }   // a second finger ends the turn, and is never a tap
+    if (fingers.size > 2) return;
+  }
+  drag = {x: e.clientX, y: e.clientY, pan: e.button === 1 || e.button === 2 || e.shiftKey, moved: 0};
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' && fingers.has(e.pointerId)){
+    fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if (fingers.size >= 2 && pinch){
+      const now = pinchOf();
+      panBy(now.mid[0] - pinch.mid[0], now.mid[1] - pinch.mid[1]);
+      if (now.dist > 10 && pinch.dist > 10){ setFollow(false); zoomAt(now.mid, pinch.dist / now.dist); }
+      pinch = now; return;
+    }
+  }
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (drag.pan){ if (drag.moved > 3) panBy(dx, dy); }
+  else { view.az -= dx * .3; view.el = clamp(view.el + dy * .25, -10, 85); viewGoal.az = viewGoal.el = null; dirty = true; }
+});
+const endDrag = () => { canvas.classList.remove('drag'); drag = null; };
+const liftFinger = e => {
+  if (!fingers.delete(e.pointerId)) return false;
+  // after a pinch the finger left on the glass turns again from where it is, and its lifting is not a tap
+  if (fingers.size === 1 && pinch){ const [f] = [...fingers.values()]; drag = {x: f.x, y: f.y, pan: false, moved: 99}; }
+  if (fingers.size < 2) pinch = null;
+  return fingers.size > 0;
+};
+// a click or a tap that did not drag selects what is under it, for a comment
+canvas.addEventListener('pointerup', e => {
+  if (e.pointerType === 'touch' && liftFinger(e)) return;
+  if (drag && drag.moved < 6 && !drag.pan) selectAt(e.clientX, e.clientY);
+  endDrag();
+});
+canvas.addEventListener('pointercancel', e => { if (e.pointerType === 'touch') liftFinger(e); endDrag(); });
+canvas.addEventListener('dblclick', e => {
+  const m = new THREE.Vector2(e.clientX / window.innerWidth * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(m, camera); raycaster.far = Infinity;
+  const frameHit = raycaster.intersectObjects(W.frames.filter(f => f.mesh.visible).map(f => f.mesh), false)[0];
+  if (frameHit){ jump(M.frames[frameHit.object.userData.frame].push); return; }
+  // anything else: look at the spot that was clicked
+  const solid = []; W.scene.traverse(o => { if (o.isMesh && o.visible && !(o.material && o.material.depthWrite === false)) solid.push(o); });
+  const hit = raycaster.intersectObjects(solid, false)[0];
+  if (hit){ setFollow(false); viewGoal.target.copy(hit.point); viewGoal.dist = view.dist * .75; }
+});
+window.addEventListener('resize', resize);
+
+/* ---------- the loop ---------- */
+let prevT = performance.now(), cameraMoved = true;
+const hudRead = document.getElementById('hudread');
+let lastSavedStep = -1;
+function frame(t){
+  const dt = Math.min(t - prevT, 100); prevT = t; wallNow = t;
+  if (playing && N){
+    const i = stepOf(pos);
+    pos = Math.min(N, pos + dt / 1000 * speed / DUR[i]);
+    if (pos >= N) stopPlaying();
+    dirty = true;
+  }
+  if (moveByKeys(dt)) cameraMoved = true;
+  if (selectionBox) selectionBox.update();
+  if (follow && N){ const i = stepOf(pos); if (i !== lastAim){ aimAt(i); lastAim = i; } }
+  // ease the camera toward its goal on the wall clock: smoothing only, never part of what a step shows
+  const kk = 1 - Math.exp(-dt / 350);
+  if (viewGoal.az !== null){
+    // the short way round to the usual angle
+    const da = ((viewGoal.az - view.az) % 360 + 540) % 360 - 180;
+    view.az += da * kk; view.el = lerp(view.el, viewGoal.el, kk); cameraMoved = true;
+    if (Math.abs(da) < .05 && Math.abs(view.el - viewGoal.el) < .05){ view.az = viewGoal.az; view.el = viewGoal.el; viewGoal.az = viewGoal.el = null; }
+  }
+  if (view.target.distanceTo(viewGoal.target) > .5){ view.target.lerp(viewGoal.target, kk); cameraMoved = true; }
+  if (viewGoal.dist && Math.abs(view.dist - viewGoal.dist) > .5){ view.dist = lerp(view.dist, viewGoal.dist, kk); cameraMoved = true; }
+  if (dirty) cameraMoved = true;
+  applyCamera();
+  if (dirty) { renderState(); scrub.value = Math.round(pos * 100); renderPanel(); if (stepOf(pos) !== lastSavedStep){ lastSavedStep = stepOf(pos); store.set(STEP_KEY, lastSavedStep); }
+    // the thin line under the text fills while a step holds for reading, so a pause reads as a pause
+    const i = stepOf(pos); hudRead.style.transform = `scaleX(${playing && READ[i] > TIMING.glance ? readOf(i, pos - i).toFixed(3) : 0})`; }
+  if (stepOf(pos) !== lastPassStep || (cameraMoved && t - lastPass > LABELS.passMs)) placeLabels(false);
+  drawLabels(dt);
+  renderer.render(W.scene, camera);
+  dirty = false; cameraMoved = false;
+  requestAnimationFrame(frame);
+}
+let lastAim = -1;
+
+/* ---------- the stills script drives the page through this ---------- */
+window.__walk = {
+  steps: N, errors: M.errors, audit: AUDIT, get world(){ return W; },
+  /** Where a node is on screen, for the tests that click it. */
+  screenOf(kind, id){ const p = nodePoint({kind, id}, stepOf(pos)); return p ? toScreen(p) : null; }, durations: DUR, reading: READ,
+  camera(){ return {az: +view.az.toFixed(1), el: +view.el.toFixed(1), dist: Math.round(view.dist), target: [view.target.x, view.target.y, view.target.z].map(Math.round), follow, zoomBias: +zoomBias.toFixed(2)}; },
+  fit(i){ const p = pointsOf(i), g = fitPoints(p); return {points: p.map(v => [v.x, v.y, v.z].map(Math.round)), target: [g.target.x, g.target.y, g.target.z].map(Math.round), dist: Math.round(g.dist)}; },
+  /** Freezes the page at a step, settled, from a camera pose; returns once labels are placed. */
+  at(step, cam = {}){
+    playing = false; pos = clamp(step, 0, N - 1) + .999; renderState(); renderPanel(true);
+    if (cam.az !== undefined) view.az = cam.az; if (cam.el !== undefined) view.el = cam.el;
+    const goal = cam.keep ? {target: view.target.clone(), dist: view.dist} : cam.overview ? (overview(), {target: viewGoal.target.clone(), dist: viewGoal.dist}) : fitPoints(pointsOf(stepOf(pos)));
+    view.target.copy(goal.target); view.dist = cam.dist || goal.dist;
+    viewGoal.target.copy(view.target); viewGoal.dist = view.dist; setFollow(false);
+    applyCamera(); scrub.value = Math.round(pos * 100); placeLabels(true); LBL.forEach(lb => lb.opacity = lb.target); drawLabels(0); renderer.render(W.scene, camera);
+    return this.report();
+  },
+  /** The label report: what is shown, any two shown labels that overlap, and how many of the top candidates made it. */
+  report(){
+    const shown = LBL.filter(lb => lb.target === 1 && lb.rect);
+    let overlaps = 0; const pairs = [];
+    for (let a = 0; a < shown.length; a++) for (let b = a + 1; b < shown.length; b++){
+      const r = shown[a].rect, o = shown[b].rect; const p = LABELS.pad;
+      if (r[0] + p < o[2] - p && r[2] - p > o[0] + p && r[1] + p < o[3] - p && r[3] - p > o[1] + p){ overlaps++; pairs.push([shown[a].id, shown[b].id]); }
+    }
+    const eligible = LBL.filter(lb => lb.screen).map(lb => [lb.score(), lb]).sort((x, y) => y[0] - x[0]).slice(0, 8);
+    const covered = eligible.filter(([, lb]) => lb.target === 1).length;
+    return {step: stepOf(pos), shown: shown.map(lb => lb.id), visible: LBL.filter(lb => lb.screen).map(lb => lb.id), overlaps, pairs, coverage: eligible.length ? covered / eligible.length : 1};
+  },
+};
+
+/* ---------- start ---------- */
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get('theme')) document.documentElement.setAttribute('data-theme', hash.get('theme'));
+if (hash.has('clean')) document.body.classList.add('clean');
+themeChoice = hash.get('theme') || 'auto'; document.getElementById('theme').textContent = 'Theme: ' + themeChoice;
+if (matchMedia('(max-width: 760px), (max-height: 500px)').matches) document.body.classList.add('nopanel');
+document.fonts.ready.then(() => {
+  buildWorld(); resize();
+  const saved = +store.get(STEP_KEY) || 0, resume = hash.has('step') || saved > 0;
+  const start = hash.has('step') ? +hash.get('step') - 1 : saved;
+  pos = clamp(start, 0, Math.max(N - 1, 0)) + (resume ? .999 : 0);
+  overview(); view.target.copy(viewGoal.target); view.dist = viewGoal.dist;
+  if (resume) aimAt(stepOf(pos)); else setFollow(true);
+  lastAim = stepOf(pos);
+  renderState(); renderPanel(true); applyCamera(); placeLabels(true);
+  if (hash.has('play')) setAutoplay(true);
+  window.__walk.ready = true;
+  if (COMMENTS.length) document.getElementById('commentstab').textContent = `Comments (${COMMENTS.length})`;
+  prefetchCode();
+  requestAnimationFrame(frame);
+});
+})();
+</script>

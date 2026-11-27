@@ -1,0 +1,354 @@
+{
+  "title": "The gallery: every part of a walkthrough",
+  "question": "What does each part of the scene look like?",
+  "scenario": {
+    "who": "Every part, once",
+    "input": "Show me every part"
+  },
+  "processes": [
+    {
+      "id": "browser",
+      "kind": "browser",
+      "label": "Web app",
+      "runtime": "React · Chrome"
+    },
+    {
+      "id": "server",
+      "kind": "jvm",
+      "label": "Backend",
+      "runtime": "Spring Boot · containers"
+    },
+    {
+      "id": "worker",
+      "kind": "jvm",
+      "label": "Fulfillment worker",
+      "runtime": "JVM · queue consumer"
+    }
+  ],
+  "stores": [
+    {
+      "id": "pg",
+      "kind": "postgres",
+      "label": "Postgres"
+    },
+    {
+      "id": "redis",
+      "kind": "redis",
+      "label": "Redis"
+    },
+    {
+      "id": "model",
+      "kind": "external",
+      "label": "Shipping carrier"
+    }
+  ],
+  "tables": [
+    {
+      "id": "customers",
+      "store": "pg",
+      "columns": [
+        "customer_id",
+        "customer_name"
+      ]
+    },
+    {
+      "id": "orders",
+      "store": "pg",
+      "columns": [
+        "order_id",
+        "customer_id",
+        "payment_method",
+        "status"
+      ],
+      "fks": [
+        "customers"
+      ]
+    },
+    {
+      "id": "fulfillment_job_queue",
+      "store": "pg",
+      "columns": [
+        "job_id",
+        "customer_id",
+        "kind"
+      ]
+    },
+    {
+      "id": "shipments",
+      "store": "pg",
+      "columns": [
+        "shipment_id",
+        "customer_id",
+        "tracking_number"
+      ],
+      "fks": [
+        "customers"
+      ]
+    }
+  ],
+  "channels": [
+    {
+      "id": "doorbell",
+      "store": "redis",
+      "kind": "pubsub",
+      "name": "fulfillment:doorbell"
+    }
+  ],
+  "events": [
+    {
+      "op": "call",
+      "proc": "browser",
+      "class": "CheckoutPage",
+      "method": "onPlaceOrder",
+      "signature": "onPlaceOrder(order: Order)",
+      "layer": "ui"
+    },
+    {
+      "op": "send",
+      "from": "browser",
+      "to": "server",
+      "kind": "http",
+      "label": "PUT /api/orders/{id}"
+    },
+    {
+      "op": "call",
+      "proc": "server",
+      "class": "Spring MVC",
+      "method": "dispatch",
+      "layer": "framework"
+    },
+    {
+      "op": "call",
+      "proc": "server",
+      "class": "OrderController",
+      "method": "updateOrder",
+      "signature": "updateOrder(orderId: Long, request: OrderRequest): Order",
+      "layer": "controller"
+    },
+    {
+      "op": "call",
+      "proc": "server",
+      "class": "OrderGateway",
+      "method": "updateOrder",
+      "signature": "updateOrder(orderId: Long, request: OrderRequest): Order",
+      "layer": "service"
+    },
+    {
+      "op": "call",
+      "proc": "server",
+      "class": "OrderService",
+      "method": "updateOrder",
+      "signature": "updateOrder(orderId: Long, request: OrderRequest): Order",
+      "layer": "service"
+    },
+    {
+      "op": "tx",
+      "proc": "server",
+      "store": "pg",
+      "id": "tx1",
+      "action": "begin",
+      "owner": "@Transactional OrderService.updateOrder"
+    },
+    {
+      "op": "branch",
+      "proc": "server",
+      "condition": "order.paymentMethod == INVOICE",
+      "taken": "an invoiced order: check the credit limit",
+      "notTaken": [
+        {
+          "label": "a card payment"
+        },
+        {
+          "label": "a gift card"
+        }
+      ]
+    },
+    {
+      "op": "call",
+      "proc": "server",
+      "class": "OrderRepository",
+      "method": "save",
+      "signature": "save(order: Order): Order",
+      "layer": "repository"
+    },
+    {
+      "op": "sql",
+      "proc": "server",
+      "table": "orders",
+      "kind": "update",
+      "tx": "tx1",
+      "rows": 1,
+      "columns": [
+        "status"
+      ]
+    },
+    {
+      "op": "return",
+      "proc": "server",
+      "value": "the saved order"
+    },
+    {
+      "op": "call",
+      "proc": "server",
+      "class": "FulfillmentService",
+      "method": "requestFulfillment",
+      "signature": "requestFulfillment(order: Order)",
+      "layer": "service"
+    },
+    {
+      "op": "sql",
+      "proc": "server",
+      "table": "customers",
+      "kind": "select",
+      "rows": 1
+    },
+    {
+      "op": "sql",
+      "proc": "server",
+      "table": "fulfillment_job_queue",
+      "kind": "insert",
+      "tx": "tx1",
+      "rows": 1,
+      "columns": [
+        "customer_id",
+        "kind"
+      ]
+    },
+    {
+      "op": "sql",
+      "proc": "server",
+      "table": "fulfillment_job_queue",
+      "kind": "delete",
+      "tx": "tx1",
+      "rows": 1,
+      "note": "An older job for the same order is replaced."
+    },
+    {
+      "op": "return",
+      "proc": "server",
+      "value": "the queued job"
+    },
+    {
+      "op": "tx",
+      "proc": "server",
+      "id": "tx1",
+      "action": "commit"
+    },
+    {
+      "op": "publish",
+      "proc": "server",
+      "channel": "doorbell",
+      "label": "a job is waiting"
+    },
+    {
+      "op": "finding",
+      "proc": "server",
+      "kind": "pass-through",
+      "text": "OrderGateway only forwards to OrderService with the same parameters"
+    },
+    {
+      "op": "return",
+      "proc": "server",
+      "value": "the order"
+    },
+    {
+      "op": "return",
+      "proc": "server",
+      "value": "200 OK"
+    },
+    {
+      "op": "return",
+      "proc": "server",
+      "value": "the response"
+    },
+    {
+      "op": "return",
+      "proc": "server",
+      "value": "the HTTP response"
+    },
+    {
+      "op": "send",
+      "from": "server",
+      "to": "browser",
+      "kind": "http",
+      "label": "200 OK"
+    },
+    {
+      "op": "return",
+      "proc": "browser"
+    },
+    {
+      "op": "consume",
+      "proc": "worker",
+      "channel": "doorbell",
+      "label": "a job is waiting"
+    },
+    {
+      "op": "call",
+      "proc": "worker",
+      "class": "JobQueue",
+      "method": "claimNext",
+      "signature": "claimNext(): Job?",
+      "layer": "worker"
+    },
+    {
+      "op": "sql",
+      "proc": "worker",
+      "table": "fulfillment_job_queue",
+      "kind": "update",
+      "rows": 1,
+      "columns": [
+        "kind"
+      ]
+    },
+    {
+      "op": "return",
+      "proc": "worker",
+      "value": "the job"
+    },
+    {
+      "op": "call",
+      "proc": "worker",
+      "class": "ShipmentPlanner",
+      "method": "plan",
+      "signature": "plan(job: Job): Shipment",
+      "layer": "engine"
+    },
+    {
+      "op": "call",
+      "proc": "worker",
+      "class": "CarrierClient",
+      "method": "bookPickup",
+      "signature": "bookPickup(shipment: Shipment): String",
+      "layer": "client"
+    },
+    {
+      "op": "external",
+      "proc": "worker",
+      "store": "model",
+      "label": "book a pickup",
+      "kind": "http"
+    },
+    {
+      "op": "return",
+      "proc": "worker",
+      "value": "the tracking number"
+    },
+    {
+      "op": "sql",
+      "proc": "worker",
+      "table": "shipments",
+      "kind": "insert",
+      "rows": 1,
+      "columns": [
+        "customer_id",
+        "tracking_number"
+      ]
+    },
+    {
+      "op": "return",
+      "proc": "worker",
+      "value": "the shipment"
+    }
+  ]
+}

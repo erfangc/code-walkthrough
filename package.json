@@ -1,0 +1,21 @@
+{
+  "name": "code-walkthrough",
+  "version": "1.0.0",
+  "description": "A Claude Code skill that turns one request through a codebase into a 3D walkthrough page: call stacks, database writes, transactions, queues and outside calls, played with three.js.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "bin": {"walkthrough": "scripts/walkthrough.mjs"},
+  "scripts": {
+    "gallery:check": "node scripts/walkthrough.mjs check gallery/trace.json --root . --migrations gallery/migrations",
+    "gallery:build": "node scripts/walkthrough.mjs build gallery/trace.json --root . --migrations gallery/migrations",
+    "gallery:stills": "node scripts/walkthrough.mjs stills gallery/walkthrough.html --root ."
+  },
+  "dependencies": {
+    "three": "0.128.0"
+  },
+  "optionalDependencies": {
+    "playwright": "1.56.0"
+  },
+  "engines": {"node": ">=18"}
+}
